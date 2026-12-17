@@ -2,6 +2,16 @@
 
 Nova is a local, English-language Mac assistant. You can talk while using another app or type into the same conversation. Nova asks Qwen whether a text response is useful. Answers appear in a floating, click-through card and in the conversation. Simple actions can complete quietly. Nova never speaks replies aloud.
 
+## Install on Mac
+
+**[Download Nova from GitHub Releases](https://github.com/culpen90/Nova/releases/latest)** · Apple silicon · macOS 14 or later
+
+1. Open the **DMG**, drag **Nova** to **Applications**, then eject the disk image. If you prefer the **ZIP**, unzip it and move **Nova.app** to Applications instead.
+2. Install and open [Ollama for Mac](https://ollama.com/download/mac) for local chat and suggestions. Nova already includes the English speech models.
+3. Open Nova. In **Nova → Settings → Local model**, choose **Download** if Qwen is missing. If Ollama was offline, choose **Reconnect** first. The status reads **On device** when ready.
+
+Nova is ad hoc signed and has no Apple notarization. If macOS says it cannot verify the developer, check the download against the release’s SHA-256 checksum. If you trust the copy, try opening Nova, then go to **System Settings → Privacy & Security → Open Anyway** for Nova. See [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445).
+
 ## Start using Nova
 
 Open **Nova.app** in your Applications folder. Click **Start voice** or press **Control–Option–Space**. Allow Microphone access when macOS asks. Pause briefly between requests. You can still type into chat with voice mode on. Say **“stop listening”** to stop the microphone and cancel pending work.

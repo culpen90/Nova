@@ -16,6 +16,10 @@ bundle="$stage/Nova.app"
 resources="$bundle/Contents/Resources"
 mkdir -p "$bundle/Contents/MacOS" "$resources" "$stage/Nova.iconset"
 cp "$bin/Nova" "$bundle/Contents/MacOS/Nova"
+if [[ "$config" == "release" ]]; then
+  # Keep the original binary and dSYM in .build for local debugging.
+  xcrun strip -S -x "$bundle/Contents/MacOS/Nova"
+fi
 cp Resources/Info.plist "$bundle/Contents/"
 cp Resources/*.txt .models/base.en.bin .models/silero.bin "$resources/"
 cp .vendor/whisper.cpp/LICENSE "$resources/whisper.cpp-LICENSE.txt"
