@@ -110,6 +110,24 @@ public enum Intent {
             .matches(#"^(?:stop|stop everything|stop listening|cancel|cancel that|go to sleep|turn off (?:the )?(?:mic|microphone|voice mode))$"#)
     }
 
+    /// Builds one ordered plan from an explicit command without performing any of its actions.
+    ///
+    /// A leading dictation, note, or memory command owns the rest of the input. For example,
+    /// “Type open Safari and then click Send” must produce exactly one typing action. Splitting
+    /// first could turn words meant for the text field into an independent click. Inside a
+    /// sequence, quote a literal that contains a step boundary and put that action last.
+    /// `Open Notes then type “Wait then go to GitHub”` preserves the entire quoted message.
+    ///
+    /// - Parameter text: One typed or transcribed request. The parser strips an optional wake
+    ///   name and leading courtesies. Voice input that requires a wake name must first pass
+    ///   through `voiceInput(_:requireName:)` because typed requests need no such gate.
+    /// - Returns: One to five actions in request order, or `nil` when the explicit grammar
+    ///   declines the input. An ambiguous boundary, an unsupported step, or a sixth step
+    ///   discards the whole plan. The caller can still consider a model suggestion or chat.
+    ///
+    /// Parsing grants no permission. The agent checks the whole plan for review and the
+    /// desktop layer checks the target at execution time. See `IntentTests` for literal
+    /// payloads, rejected sequences, and the five-step boundary.
     public static func parse(_ text: String) -> [Action]? {
         let input = text.removing(wake).removing(polite)
         guard !input.isEmpty, !input.matches(#"^(?:don['’]?t|do not|never|if|why|how (?:can|do|would|should))\b"#) else { return nil }
@@ -118,6 +136,10 @@ public enum Intent {
         var parts = [String]()
         var start = input.startIndex
         for token in stepTokens.matches(in: input, range: NSRange(start..., in: input)) {
+            // A match can be an entire quoted span. Only the separator alternative sets
+            // capture 1. Leave start alone on a quote so the next slice keeps its delimiters
+            // for literal(_:). Convert the regex's UTF-16 offsets against this same string
+            // so characters such as emoji before the boundary cannot shift the split.
             guard let boundary = Range(token.range(at: 1), in: input) else { continue }
             parts.append(String(input[start..<boundary.lowerBound]))
             start = boundary.upperBound
@@ -127,6 +149,9 @@ public enum Intent {
         var plan = [Action]()
         for (index, part) in parts.enumerated() {
             let segment = part.removing(polite)
+            // A literal followed by another split could mean either more payload or a new
+            // command. Reject both interpretations, including any already parsed prefix,
+            // so the caller never receives a partial plan that omits the user's text.
             if literal(segment) != nil, index < parts.count - 1 { return nil }
             guard let action = literal(segment) ?? single(segment.removing(trailing)) else { return nil }
             plan.append(action)

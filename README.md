@@ -100,3 +100,7 @@ NOVA_LIVE=1 swift test -j 4
 ```
 
 Tests synthesize English audio to files without using a microphone. Live tests use local Qwen, briefly display overlays, and exercise a disposable AppKit window if the test runner has Accessibility access. No live test grants permissions. Use `NOVA_RENDER` with an existing output directory to export overlay renders. Speech and VAD license notices ship in the app. The Ollama model is installed separately.
+
+## Contributing
+
+**Every contributor must document changes in depth, both in the code they change and on the [GitHub wiki](https://github.com/culpen90/Nova/wiki).** This rule applies to new and returning contributors, maintainers, and the owner. Every pull request must include a substantive page update in [`wiki/`](wiki/), even for a one-line fix or a documentation-only change. GitHub publishes those pages after merge. Read the [contribution requirements](CONTRIBUTING.md) and the [worked example](wiki/Parsing-literal-text.md) before starting.

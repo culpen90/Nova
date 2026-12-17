@@ -1,5 +1,13 @@
 # Repository Guidelines
 
+## Mandatory documentation for every contribution
+
+Effective December 17, 2026, everyone must follow [CONTRIBUTING.md](CONTRIBUTING.md), including returning contributors, maintainers, the owner, and anyone using automation. There are no grandfathered contributors or small-change exemptions. Apply this to work being submitted or merged now, including work started earlier. Leave completed history intact.
+
+- Document every new or changed declaration and behavior **in the code** in as much useful detail as possible. Cover private helpers, tests, scripts, and workflows. Explain intent, inputs, results, invariants, side effects, safety, failure paths, and the reasons behind decisions beside the implementation. Correct stale comments as you go.
+- Every contribution must also create or substantively improve a [Nova GitHub wiki](https://github.com/culpen90/Nova/wiki) page in `wiki/` in the same pull request, with the same depth. This includes documentation, configuration, deletions, and one-line fixes. Explain how to use, verify, diagnose, and safely change the affected behavior. There is no length limit on either explanation.
+- Run `python3 Scripts/check_documentation.py origin/main HEAD` after committing on an up-to-date branch. Review the actual explanations against the [documentation standard](wiki/Documentation-standard.md). Never merge with missing, superficial, or stale documentation, even if the automated minimums pass. After merge, verify publication on the live wiki.
+
 ## Project Structure
 
 Nova is a macOS assistant built with Swift Package Manager. `Package.swift` defines three production targets.
