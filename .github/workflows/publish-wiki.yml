@@ -1,0 +1,35 @@
+name: Publish Nova wiki
+
+# The write token is available only after the reviewed change reaches main.
+# Manual runs let a maintainer retry publication after an outage. Never publish
+# a fork's snapshot or a manual run against an unmerged branch.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# A queued run may replace an older pending run. Each publisher therefore
+# reads the current main tree when it starts and includes all merged pages.
+# A normal Git push still protects against a simultaneous web edit.
+concurrency:
+  group: nova-wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'culpen90/Nova' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish the reviewed pages without replacing independent wiki edits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash Scripts/publish-wiki.sh

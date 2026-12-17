@@ -1,0 +1,44 @@
+name: Documentation review
+
+# Run for every pull request, including docs-only changes and contributions
+# from forks. A path filter would leave the required check pending on some
+# changes. This job never publishes, needs no secrets and has read access only.
+on:
+  pull_request:
+    # Recheck retargeted proposals as well as new commits. A comparison with
+    # a previous base branch would not describe the change being merged now.
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  documentation:
+    name: Code and wiki documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # HEAD is GitHub's test merge. Its first parent is the target branch
+          # used to create it. Comparing these trees avoids charging the author
+          # for upstream changes and includes every commit in the proposal.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the proposed documentation against the base policy
+        shell: bash
+        run: |
+          # Use the existing policy even when a PR changes the checker itself.
+          # Only its initial introduction needs the proposed implementation.
+          # Isolated Python ignores import paths supplied by the checkout.
+          checker=Scripts/check_documentation.py
+          if [[ "$(git rev-parse HEAD^1)" == 96b4093a19794fa10384e56af12b5459939854d8 ]]; then
+            python3 -I "$checker" HEAD^1 HEAD
+          else
+            git show "HEAD^1:$checker" | python3 -I - HEAD^1 HEAD
+          fi
+      # Run the proposed regression tests without write credentials. These
+      # exercise Git trees and an isolated local wiki, including rejected
+      # changes, without pushing anything to the public wiki.
+      - name: Test documentation checks and wiki publication
+        run: python3 -I -B -m unittest discover -s Tests/Documentation -v
