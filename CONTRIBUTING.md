@@ -22,7 +22,7 @@ A contribution is the complete change proposed in a PR. You can refine it over s
 
 ## Before merge
 
-Read the [full standard](wiki/Documentation-standard.md), the [worked parser example](wiki/Parsing-literal-text.md), and the [build and test guidelines](AGENTS.md). Use a pull request targeting `main`. Direct updates to `main` cannot substitute for a reviewed contribution.
+Read the [full standard](wiki/Documentation-standard.md), the [worked tool validation example](wiki/Parsing-literal-text.md), and the [build and test guidelines](AGENTS.md). Use a pull request targeting `main`. Direct updates to `main` cannot substitute for a reviewed contribution.
 
 From the repository root on an up-to-date branch, commit your changes and run the following with Git and Python 3.9 or later. In a fork, substitute the upstream remote for `origin`.
 

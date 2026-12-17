@@ -16,10 +16,15 @@ final class ControlTests: XCTestCase {
         }
     }
 
+    /// A single model response can request both app and URL. Replay that batch
+    /// for keyboard and microphone paths and cancel each review. Neither step
+    /// may reach a browser during this offline regression test.
     func testBrowserPlanWaitsForApproval() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let agent = Agent(store: JournalStore(directory: dir), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        let batch = ModelFixture.Reply.tools(("open_app", ["app": "chrome"]), ("open_website", ["url": "github.com"]))
+        let agent = Agent(store: JournalStore(directory: dir), defaults: UserDefaults(suiteName: UUID().uuidString)!,
+                          qwen: ModelFixture([batch, batch]).client)
         defer { agent.stopAll() }
         let input = "open up chrome then go to github"
         for voice in [false, true] {
@@ -27,7 +32,7 @@ final class ControlTests: XCTestCase {
             else { agent.submit(input) }
             for _ in 0..<100 where agent.busy { try await Task.sleep(for: .milliseconds(10)) }
             let review = try XCTUnwrap(agent.review)
-            XCTAssertFalse(review.proposed)
+            XCTAssertEqual(review.request.input, voice ? "Hey Nova, " + input : input)
             XCTAssertEqual(review.request.voice, voice)
             XCTAssertEqual(review.actions, [.init(.app, "chrome"), .init(.site, "github.com")])
             XCTAssertEqual(agent.journal.turns.last?.kind, voice ? .voice : .text)
@@ -35,6 +40,28 @@ final class ControlTests: XCTestCase {
             XCTAssertNil(agent.review)
             XCTAssertEqual(agent.journal.turns.last?.text, "Canceled.")
         }
+    }
+
+    /// Check a real installed bundle without opening or activating anything.
+    /// Compare only Finder's status with the OS, never enumerate personal apps.
+    /// The model receives a boolean while the receipt remains readable. A
+    /// nonexistent bundle must fail instead of reporting that it is closed.
+    func testRunningToolIsReadOnly() async throws {
+        try XCTSkipUnless(DesktopSession.unlocked, "Requires an unlocked desktop for the native check")
+        let desktop = Desktop()
+        var target: Target?
+        let expected = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
+            .contains { !$0.isTerminated }
+        let outcome = try await desktop.run(.init(.running, "Finder"), target: &target, appendMark: false)
+        let data = Data(try XCTUnwrap(outcome.result).utf8)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["app"] as? String, "Finder")
+        XCTAssertEqual(json["running"] as? Bool, expected)
+        XCTAssertNil(target)
+        do {
+            _ = try await desktop.run(.init(.running, UUID().uuidString), target: &target, appendMark: false)
+            XCTFail("A missing app must not be reported as closed")
+        } catch is NovaError { XCTAssertNil(target) }
     }
 
     func testNameAmbiguity() throws {

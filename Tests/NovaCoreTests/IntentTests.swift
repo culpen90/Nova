@@ -4,110 +4,79 @@ import CoreGraphics
 @testable import Nova
 
 final class IntentTests: XCTestCase {
-    func testConversationalCommands() {
-        let cases: [(String, Action)] = [
-            ("Hey Nova, can you open Calculator for me?", Action(.app, "Calculator")),
-            ("Please open my Downloads folder.", Action(.folder, "downloads")),
-            ("Nova, please switch over to Google Chrome.", Action(.app, "Google Chrome")),
-            ("Would you please open https://example.com/path?", Action(.site, "https://example.com/path")),
-            ("what apps are running?", Action(.apps)),
-            ("What time is it?", Action(.time)),
-            ("Could you search the web for red pandas?", Action(.search,"red pandas")),
-            ("Can you open a new tab?", Action(.key,"new tab")),
-            ("what do you remember about me?", Action(.memory)),
-            ("Read my selected text.", Action(.read)),
-            ("Summarize what I selected", Action(.summarize)),
-            ("Take a note saying Good afternoon.", Action(.note,"Good afternoon.")),
-            ("Scroll down a bit", Action(.scroll,"down")),
-            ("Snap this window to the right half of the screen", Action(.window,"right")),
-            ("Click on the Share button", Action(.click,"Share")),
-            ("press Tab", Action(.key,"tab")),
-            ("List the buttons", Action(.controls)),
-            ("What can you do?", Action(.help)),
-            ("Open a browser", Action(.app, "browser")),
-            ("Open YouTube", Action(.site, "youtube.com")),
-            ("Go to example dot com", Action(.site, "example.com"))
-        ]
-        for (prompt, expected) in cases { XCTAssertEqual(Intent.parse(prompt), [expected], prompt) }
+    /// Construct the same call envelope as Ollama. These tests deliberately
+    /// supply no user prompt. Validating a capability must not depend on an
+    /// English word, punctuation, command prefix or word order in the input.
+    private func action(_ name: String, _ arguments: [String: String] = [:]) throws -> Action {
+        let call = try Qwen.Call(["function": ["name": name, "arguments": arguments] as [String: Any]])
+        return try Intent.action(for: call)
     }
 
-    func testBrowserThenWebsite() {
-        let examples: [(String, String, String)] = [
-            ("open up chrome then go to github", "chrome", "github.com"),
-            ("Hey Nova, open Google Chrome, and then go to GitHub.", "Google Chrome", "github.com"),
-            ("Open Safari and go to example dot com", "Safari", "example.com"),
-            ("Launch Chrome, then, please go to https://example.com/SomePage.", "Chrome", "https://example.com/SomePage"),
-            ("Open Chrome, take me to YouTube", "Chrome", "youtube.com")
-        ]
-        for (prompt, app, site) in examples {
-            XCTAssertEqual(Intent.parse(prompt), [Action(.app, app), Action(.site, site)], prompt)
+    /// Every advertised tool must round-trip to a supported action. Verify that
+    /// the public names are unique, required keys match the properties and no
+    /// internal press reference can be requested directly. Geometry and live
+    /// app verification are exercised by CursorTests and ControlTests.
+    func testToolCatalogMatchesValidator() throws {
+        var names = Set<String>()
+        for schema in Intent.schemas {
+            let function = try XCTUnwrap(schema["function"] as? [String: Any])
+            let name = try XCTUnwrap(function["name"] as? String)
+            XCTAssertTrue(names.insert(name).inserted)
+            let parameters = try XCTUnwrap(function["parameters"] as? [String: Any])
+            let properties = try XCTUnwrap(parameters["properties"] as? [String: [String: Any]])
+            XCTAssertEqual(parameters["required"] as? [String], properties.keys.sorted())
+            let arguments = properties.mapValues { ($0["enum"] as? [String])?.first ?? "Example" }
+            XCTAssertNotEqual(try action(name, arguments).verb, .pointedClick)
         }
-        XCTAssertEqual(Intent.parse("Open Chrome then go to GitHub then press Tab"),
-                       [.init(.app, "Chrome"), .init(.site, "github.com"), .init(.key, "tab")])
-        let five = "Open Chrome" + String(repeating: " then go to Gmail", count: 4)
-        XCTAssertEqual(Intent.parse(five)?.count, 5)
-        XCTAssertNil(Intent.parse(five + " then go to GitHub"))
+        XCTAssertTrue(names.contains("list_controls"))
+        XCTAssertTrue(names.contains("read_selection"))
+        XCTAssertTrue(names.contains("open_app"))
+        XCTAssertEqual(try action("open_folder", ["folder": "Downloads"]), .init(.folder, "downloads"))
+        XCTAssertEqual(try action("press_key", ["key": "Tab"]), .init(.key, "tab"))
+        XCTAssertEqual(try action("draw_arrow", ["start": "10, 50", "end": "top right"]),
+                       .init(.arrow, "10, 50 → top right"))
+        XCTAssertEqual(try action("show_cursor"), .init(.moveCursor))
+        XCTAssertEqual(try action("click", ["button": "there"]), .init(.click, "there"))
     }
 
-    func testNavigationInsideLiteralText() {
-        let text = "open up chrome then go to github"
-        XCTAssertEqual(Intent.parse("Type " + text), [Action(.type, text)])
-        XCTAssertEqual(Intent.parse("Make a note saying " + text), [Action(.note, text)])
-        XCTAssertEqual(Intent.parse("Remember that " + text), [Action(.remember, text)])
-        XCTAssertEqual(Intent.parse("Open Notes then type “Wait then go to GitHub”"),
-                       [.init(.app, "Notes"), .init(.type, "Wait then go to GitHub")])
-        XCTAssertEqual(Intent.parse(#"Search for "how to sign in and go to GitHub""#),
-                       [.init(.search, "how to sign in and go to GitHub")])
-    }
-
-    func testDrawingCommands() {
-        let cases: [(String, Action)] = [
-            ("Point to the microphone button", Action(.point, "microphone")),
-            ("Where's the search field?", Action(.point, "search")),
-            ("Show me where the settings button is", Action(.point, "settings")),
-            ("Draw a circle around the Save button", Action(.circle, "Save")),
-            ("Put a box around the cursor", Action(.box, "cursor")),
-            ("Draw a line under Print", Action(.underline, "Print")),
-            ("Draw an arrow from the top left to the bottom right.", Action(.arrow, "the top left → the bottom right")),
-            ("Draw a line from 10, 50 to 250, 300", Action(.line, "10, 50 → 250, 300")),
-            ("Draw a vertical line", Action(.line, "top → bottom")),
-            ("start drawing", Action(.draw)),
-            ("Draw me an arrow pointing to the top right", Action(.point, "top right")),
-            ("Where do I click to write a new message?", Action(.guide, "write a new message")),
-            ("Now click that.", Action(.click, "that")),
-            ("clear the overlay", Action(.clear))
-        ]
-        for (prompt, expected) in cases { XCTAssertEqual(Intent.parse(prompt), [expected], prompt) }
-    }
-
-    func testSafetyAndDataBoundaries() {
-        for text in ["How do I open Calculator?", "Don't click Share", "What if I open Settings?",
-                     "Never launch Safari", "How are you?", "Where is Rome?", "Open /tmp/foo",
-                     "Open javascript:foo", "Click", "press command delete", "Type", "remember"] {
-            XCTAssertNil(Intent.parse(text), text)
-        }
-        XCTAssertEqual(Intent.parse("type open Safari and then click Send"), [Action(.type,"open Safari and then click Send")])
-        XCTAssertEqual(Intent.parse("Remember that I love music and open Notes"), [Action(.remember,"I love music and open Notes")])
-        XCTAssertNil(Intent.parse("open Notes and then type foo and press return"))
-        XCTAssertEqual(Intent.parse("Open Notes and then type “Hello there!”"), [.init(.app,"Notes"), .init(.type,"Hello there!")])
-        XCTAssertEqual(Intent.parse("Open Safari and scroll down"), [.init(.app,"Safari"), .init(.scroll,"down")])
-        XCTAssertNil(Intent.checkedProposal("app|Safari", input: "I need help"))
-        XCTAssertNil(Intent.checkedProposal("app|Safari", input: "Can you fire up Chrome?"))
-        XCTAssertNil(Intent.checkedProposal("app|Safari", input: "Don't open Safari"))
-        XCTAssertNil(Intent.checkedProposal("script|Terminal", input: "open Terminal"))
-        XCTAssertEqual(Intent.checkedProposal("app|Calculator", input: "Try firing up Calculator"), .init(.app,"Calculator"))
-        for command in ["click Close","type hello","search for cats","open example.com","read my selection","press return","make a note about golf"] {
-            XCTAssertEqual(Intent.parse(command)?.first?.review, true, command)
+    /// Embedded verbs, delimiters, emoji and trailing newlines are literal data
+    /// in a tool argument. No second pass may promote a suffix into an action.
+    func testNavigationInsideLiteralText() throws {
+        let text = "  open Safari and then click Send\n“then press tab” 🔭  \n"
+        for (name, verb) in [("type_text", Action.Verb.type), ("create_note", .note), ("remember", .remember)] {
+            XCTAssertEqual(try action(name, ["text": text]), .init(verb, text))
         }
     }
 
+    /// Invalid structure, unknown capabilities and unsafe option fallbacks
+    /// fail before review. Always Allow cannot widen this closed vocabulary.
+    func testSafetyAndDataBoundaries() throws {
+        for (name, arguments) in [
+            ("script", ["text": "ls"]), ("open_app", ["app": "/tmp/file"]),
+            ("click", ["x": "1", "y": "2"]), ("click", ["button": " "]),
+            ("click", ["button": "Save", "other": "Send"]), ("open_folder", ["folder": "private"]),
+            ("arrange_window", ["mode": "anything"]), ("scroll", ["direction": "west"]),
+            ("press_key", ["key": "delete"]), ("draw_line", ["start": "left → top", "end": "right"]),
+            ("type_text", ["text": "a\0b"]), ("remember", ["text": String(repeating: "x", count: 301)])
+        ] { XCTAssertThrowsError(try action(name, arguments), name) }
+        XCTAssertThrowsError(try action("click"))
+        for verb: Action.Verb in [.app, .site, .click, .read, .controls, .key, .type, .memory, .note, .hover] {
+            XCTAssertTrue(Action(verb).review)
+        }
+        XCTAssertTrue(Action(.running).review)
+        XCTAssertFalse(Action(.running).targetsApp)
+        XCTAssertFalse(Action(.stopListening).review)
+        XCTAssertFalse(Action(.stopListening).targetsApp)
+        XCTAssertTrue(Action(.read).targetsApp)
+    }
+
+    /// An opted-in wake check must accept the decoder's leading space while
+    /// distinguishing similar words. Exact preservation is tested at HTTP level.
     func testVoiceName() {
-        XCTAssertEqual(Intent.voiceInput("Hey Nova, hello!", requireName: true), "hello!")
-        XCTAssertNil(Intent.voiceInput("Open Safari", requireName: true))
-        XCTAssertNil(Intent.voiceInput("Novation", requireName: true))
-        XCTAssertEqual(Intent.voiceInput("Open Safari", requireName: false), "Open Safari")
-        XCTAssertTrue(Intent.isStop("Nova, please stop listening."))
-        XCTAssertFalse(Intent.isStop("When should I stop listening?"))
+        XCTAssertTrue(Intent.hasWakeName(" Hey Nova, hello!"))
+        XCTAssertTrue(Intent.hasWakeName("Nova"))
+        XCTAssertFalse(Intent.hasWakeName("Open Safari"))
+        XCTAssertFalse(Intent.hasWakeName("Novation"))
     }
 
     func testPositionsAcrossDisplays() throws {
@@ -121,12 +90,17 @@ final class IntentTests: XCTestCase {
         XCTAssertTrue(screen.contains(Landmark.arrowStart(for: point, on: screen)))
     }
 
+    /// Journal eviction operates on whole entries. Check the last turn after
+    /// a JSON round trip beyond both former text caps, along with the previous
+    /// permission, memory and entry-count guarantees.
     func testHistoryRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = JournalStore(directory: dir)
         var journal = try store.load()
-        for i in 0...300 { journal.record(.voice, "\(i)") }
+        for i in 0..<300 { journal.record(.voice, "\(i)") }
+        let long = "  " + String(repeating: "word ", count: 1800) + "\nEND\n"
+        journal.record(.text, long)
         try journal.remember("My name is June")
         try journal.remember("My name is June")
         XCTAssertThrowsError(try journal.remember(String(repeating: "a", count: 301)))
@@ -135,6 +109,7 @@ final class IntentTests: XCTestCase {
         XCTAssertEqual(loaded.memories.count, 1)
         XCTAssertEqual(loaded.turns.count, 250)
         XCTAssertEqual(loaded.turns.first?.text, "51")
+        XCTAssertEqual(loaded.turns.last?.text, long)
         let attributes = try FileManager.default.attributesOfItem(atPath: store.file.path)
         XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
     }

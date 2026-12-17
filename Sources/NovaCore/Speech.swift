@@ -16,6 +16,9 @@ public final class SpeechStream {
     private var silence = 0
     private var spoken = 0
     private let frameSize = 512 // 32 ms at 16 kHz
+    /// The total capture window includes retained lead-in and trailing silence.
+    /// Share this duration with the UI so rejection always states the real limit.
+    public static let maximumSeconds = 90
 
     public init(directory: URL) throws {
         guard let decoder = nova_create(directory.appending(path: "base.en.bin").path,
@@ -45,6 +48,13 @@ public final class SpeechStream {
         nova_reset(engine)
     }
 
+    /// Consume mono 16 kHz Float PCM on the owning serial audio queue.
+    /// Silero reads 512 samples per frame (32 ms). Allow a short thinking pause
+    /// inside a complex request, then decode the entire utterance as one turn.
+    /// A 90-second backstop bounds the in-memory samples to about 5.8 MB and
+    /// rejects the whole turn instead of submitting a partial instruction.
+    /// Native errors throw. Copy the returned C string before freeing it and
+    /// use trimming solely to detect empty speech, never to change the result.
     public func accept(_ pcm: [Float], event: (Event) -> Void) throws {
         buffer.append(contentsOf: pcm)
         var offset = 0
@@ -68,20 +78,21 @@ public final class SpeechStream {
             utterance.append(contentsOf: frame)
             if score > 0.33 { spoken += 1; silence = 0 } else { silence += 1 }
             // Drop an overlong turn in its entirety, never execute an incomplete fragment.
-            if utterance.count > 26 * 16000 {
+            if utterance.count > Self.maximumSeconds * 16000 {
                 event(.tooLong)
                 reset()
                 return
             }
-            if silence >= 24 {
+            // 38 quiet frames are 1.216 seconds, enough for a brief mid-sentence pause.
+            if silence >= 38 {
                 if spoken >= 5 {
                     event(.recognizing)
                     guard let decoded = nova_transcribe(engine, utterance, Int32(utterance.count)) else {
                         throw NovaError("Couldn’t transcribe that turn.")
                     }
-                    let text = String(cString: decoded).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let text = String(cString: decoded)
                     free(decoded)
-                    event(text.isEmpty ? .empty : .transcript(text))
+                    event(text.trimmed.isEmpty ? .empty : .transcript(text))
                 } else {
                     event(.empty)
                 }

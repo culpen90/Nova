@@ -3,37 +3,21 @@ import XCTest
 @testable import Nova
 @testable import NovaCore
 
-/// Exercise the real grammar, approval routing and nonactivating pointer without
+/// Exercise real tool validation, approval routing and nonactivating pointer without
 /// granting Accessibility, contacting a model or clicking another app. The live
 /// process-to-process dispatch checks are in ControlTests.testControlWindow.
 @MainActor
 final class CursorTests: XCTestCase {
-    /// Typed and transcribed destinations keep their case, coordinates and
-    /// punctuation. A literal payload, physical pointer annotation, window move
-    /// or negative request must not accidentally become a cursor command.
-    func testCursorGrammarAndSafety() throws {
-        for prompt in ["Nova, move your cursor to the Blueberry button.", "Position the mouse over Blueberry",
-                       "Put Nova’s pointer on Blueberry", "Place your mouse pointer at Blueberry"] {
-            XCTAssertEqual(Intent.parse(prompt), [Action(.moveCursor, "Blueberry")], prompt)
-        }
-        XCTAssertEqual(Intent.parse("Move the cursor to 120, 200 then hide your cursor"),
-                       [Action(.moveCursor, "120, 200"), Action(.hideCursor)])
-        XCTAssertEqual(Intent.parse("Show me your cursor"), [Action(.moveCursor)])
+    /// Standalone cursor references must come from a verified prior step.
+    /// The model cannot create an internal pointedClick or claim an expired
+    /// reference. A destination by itself grants no permission to click.
+    func testCursorToolsAndSafety() throws {
         let hover = Action(.hover, "Blueberry")
-        XCTAssertEqual(Intent.parse("Hover your cursor over the Blueberry button"), [hover])
-        XCTAssertEqual(Intent.parse("Hover over Blueberry"), [hover])
         XCTAssertTrue(hover.review)
         XCTAssertTrue(hover.targetsApp)
         XCTAssertFalse(hover.isMark)
-        XCTAssertEqual(Intent.parse("Move your cursor to my cursor"), [Action(.moveCursor, "cursor")])
-        XCTAssertEqual(Intent.parse("Circle the cursor"), [Action(.circle, "cursor")])
-        XCTAssertEqual(Intent.parse("Circle your cursor"), [Action(.circle, "your cursor")])
-        XCTAssertEqual(Intent.parse("Move the window to the left"), [Action(.window, "left")])
-        XCTAssertNil(Intent.parse("Don't move your cursor to Blueberry"))
-        XCTAssertNil(Intent.parse("Move your cursor to"))
-        let payload = "move your cursor to Blueberry and click there"
-        XCTAssertEqual(Intent.parse("type " + payload), [Action(.type, payload)])
-        XCTAssertNil(Intent.checkedProposal("pointedClick|Blueberry", input: "click Blueberry"))
+        let call = try Qwen.Call(["function": ["name": "pointedClick", "arguments": ["button": "Blueberry"]] as [String: Any]])
+        XCTAssertThrowsError(try Intent.action(for: call))
         let desktop = Desktop()
         for name in ["there", "at your cursor", "with Nova’s mouse", "it"] {
             XCTAssertThrowsError(try desktop.followUp(Action(.click, name), target: nil))
@@ -41,13 +25,13 @@ final class CursorTests: XCTestCase {
         XCTAssertThrowsError(try desktop.resolveReferences([.init(.app, "Notes"), .init(.click, "there")], target: nil))
         for verb: Action.Verb in [.moveCursor, .hideCursor] {
             let action = Action(verb)
-            XCTAssertFalse(action.review)
+            XCTAssertEqual(action.review, verb == .moveCursor)
             XCTAssertFalse(action.targetsApp)
             XCTAssertTrue(action.isMark)
         }
     }
 
-    /// Replace only dispatch and use an isolated journal and preference suite.
+    /// Supply canned Ollama calls and replace dispatch in an isolated journal and preference suite.
     /// A review must name Blueberry before *either* step, and cancel must run
     /// neither. The voice path is fed text directly, without microphone access.
     /// Also exercise the native hover review and its opt-in automatic path
@@ -57,7 +41,11 @@ final class CursorTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appending(path: id)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
         var plans = [[Action]]()
-        let agent = Agent(store: JournalStore(directory: dir), defaults: defaults) { plan, _ in plans.append(plan) }
+        let move = ModelFixture.Reply.tools(("move_cursor", ["target": "Blueberry"]), ("click", ["button": "there"]))
+        let model = ModelFixture([move, move, .tool("hover", ["button": "Blueberry"]), move])
+        let agent = Agent(store: JournalStore(directory: dir), defaults: defaults, qwen: model.client) { plan, _ in
+            plans.append(plan)
+        }
         defer {
             agent.stopAll()
             defaults.removePersistentDomain(forName: id)

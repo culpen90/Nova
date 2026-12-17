@@ -2,11 +2,13 @@
 
 Nova is a local macOS assistant. It accepts typed and spoken requests, can answer in a floating card, and can control supported apps. Start with the [installation guide](https://github.com/culpen90/Nova#install-on-mac) and [sample requests](https://github.com/culpen90/Nova#try-it). Before allowing actions, read [what approval covers](https://github.com/culpen90/Nova#action-approvals).
 
-## Understand a command
+## Understand a request
+
+[Natural requests](https://github.com/culpen90/Nova/wiki/Natural-requests) follows an entire typed or spoken message through local Qwen, tool results, follow-up decisions and review. Start here for conditional requests, stop controls, model choice and troubleshooting.
 
 [Nova’s cursor](https://github.com/culpen90/Nova/wiki/Nova-cursor) shows how to move Nova’s pointer independently of yours, use it to hover, click and scroll in a supported app, and verify where input actually went.
 
-[Parsing literal text](https://github.com/culpen90/Nova/wiki/Parsing-literal-text) follows a request from its original words to the list of actions Nova can review. It explains why a message containing “click Send” can be safe to parse as text, when a sequence becomes ambiguous, and how to check the rule without typing into another app.
+[Parsing literal text](https://github.com/culpen90/Nova/wiki/Parsing-literal-text) explains how to check whether Qwen proposes inserting “click Send” as text or pressing a button, and how to verify the difference without typing into a real app.
 
 ## Contribute to Nova
 

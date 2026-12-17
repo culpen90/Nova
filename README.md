@@ -1,20 +1,20 @@
 # Nova
 
-Nova is a local, English-language Mac assistant. You can talk while using another app or type into the same conversation. Nova asks Qwen whether a text response is useful. Answers appear in a floating, click-through card and in the conversation. Simple actions can complete quietly. Nova never speaks replies aloud.
+Nova is a local, English-language Mac assistant. Say or type what you want to accomplish in one conversation. Qwen receives your complete message and can answer, ask a question or request Mac actions. It can use the result of one step to decide what to do next. Replies appear in a floating, click-through card and in chat. Nova never speaks replies aloud.
 
 ## Install on Mac
 
 **[Download Nova from GitHub Releases](https://github.com/culpen90/Nova/releases/latest)** · Apple silicon · macOS 14 or later
 
 1. Open the **DMG**, drag **Nova** to **Applications**, then eject the disk image. If you prefer the **ZIP**, unzip it and move **Nova.app** to Applications instead.
-2. Install and open [Ollama for Mac](https://ollama.com/download/mac) for local chat and suggestions. Nova already includes the English speech models.
+2. Install and open [Ollama for Mac](https://ollama.com/download/mac) for both conversation and computer control. Nova already includes the English speech models.
 3. Open Nova. In **Nova → Settings → Local model**, choose **Download** if Qwen is missing. If Ollama was offline, choose **Reconnect** first. The status reads **On device** when ready.
 
 Nova is ad hoc signed and has no Apple notarization. If macOS says it cannot verify the developer, check the download against the release’s SHA-256 checksum. If you trust the copy, try opening Nova, then go to **System Settings → Privacy & Security → Open Anyway** for Nova. See [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445).
 
 ## Start using Nova
 
-Open **Nova.app** in your Applications folder. Click **Start voice** or press **Control–Option–Space**. Allow Microphone access when macOS asks. Pause briefly between requests. You can still type into chat with voice mode on. Say **“stop listening”** to stop the microphone and cancel pending work.
+Open **Nova.app** in your Applications folder. Click **Start voice** or press **Control–Option–Space**. Allow Microphone access when macOS asks. Pause for about a second and a half between requests. You can still type with voice mode on. Click the mic button or press **Control–Option–Space** to end voice input. **Control–Option–Period** stops voice and cancels pending work immediately. A spoken “stop listening” now goes to Qwen like any other request and can be misunderstood.
 
 Close the chat window to keep Nova in the menu bar. Click the waveform icon or press **Control–Option–N** to get back to it. Turn on **Open Nova at login** in settings if you want it to start after you sign in. The microphone starts off at each launch.
 
@@ -28,13 +28,17 @@ Close the chat window to keep Nova in the menu bar. Click the waveform icon or p
 
 ### Try it
 
-| Say or type | What happens |
+Try **“Check whether Calculator is open, and if it isn’t, open it.”** Qwen can request a status check, read the result, then propose opening Calculator only when needed. Review each proposed step. You can ask a follow-up such as **“What did you find?”**
+
+These examples describe possible results. Qwen can make mistakes, miss a condition or respond in words alone. Check the activity receipts to see what actually ran. See [natural requests](https://github.com/culpen90/Nova/wiki/Natural-requests) for examples, limits and verification.
+
+| Say or type | Intended result |
 | --- | --- |
 | “Could you open Calculator for me?” | Opens a local application |
 | “Open Calculator and then tell me what time it is” | Runs a short sequence |
 | “Open up Chrome then go to GitHub” | Opens github.com in Chrome after approval by default |
 | “What apps are running?” | Lists regular apps |
-| “Remember that I prefer short answers” | Saves an explicit memory |
+| “Remember that I prefer short answers” | Saves a fact for later recall |
 | “What do you remember about me?” | Retrieves saved memories |
 | “Point to the microphone button” | Outlines Nova’s voice control when chat is active |
 | “Move your cursor to the top right” | Moves Nova’s pointer independently of yours |
@@ -53,11 +57,11 @@ Allow **Nova** under **System Settings → Privacy & Security → Accessibility*
 
 - “List the buttons” shows labeled controls in that app.
 - “Highlight the Share button” or “Underline Search” marks a visible label.
-- “Where do I click to write a new message?” asks Qwen to suggest one of the available control labels and point at it. Suggestions can be wrong.
+- “Where do I click to write a new message?” lets Qwen request the available button labels, then identify one or point at it. Suggestions can be wrong.
 - “Click that” after pointing to a pressable control uses the same named button in the same app. An expired, cleared or cross-app reference won’t resolve.
 - “Move this window to the left” and “Scroll down” work in supported windows.
 - “Type good morning” inserts at the selection in an editable text field. “Press Tab” and “Open a new tab” send supported keys.
-- “Summarize my selection” uses up to 5,000 selected characters. Select the text before making the request.
+- “Summarize my selection” lets Qwen request the selection as a tool result. Choose up to 5,000 characters. Select the text before making the request.
 
 For apps with missing accessibility labels, enable **Find text visually** and allow Screen Recording. This optional fallback uses Apple Vision on one display when you ask to locate a label. OCR is for pointing only. Nova does not save screen images or use them to perform clicks. You can always point at named screen positions and draw without these permissions.
 
@@ -73,9 +77,11 @@ Nova can bring the target app forward. It needs a unique, accessible, pressable 
 
 ### Action approvals
 
-By default, Nova asks before clicks, hovers, key presses, typing, web navigation, searches, reading selections, creating notes and acting on Qwen suggestions. Check the steps, target app and destination. **Allow once** approves only the current request. **Cancel** discards it. Pending requests expire after 90 seconds, including while you read the warning.
+By default, Nova asks before Qwen accesses apps or memories, opens a website, draws, points, clicks, types or reads selected text. Checking the time, clearing the overlay, hiding the cursor and turning off voice can run directly. Check every proposed step, target and literal value. **Allow once** covers just the displayed group. A later group can need another approval. **Cancel** discards it. Pending requests expire after 90 seconds, including while you read the warning.
 
-**Always Allow applies to every prompt.** It skips review for all supported actions across apps, including typed and spoken commands, queued requests and Qwen suggestions. Nova could send private information, submit an order or confirm a deletion before you can stop it. Voice mode can pick up nearby speech or recordings. Nova cannot verify who is speaking.
+<img src="docs/images/nova-review.png" width="360" alt="Nova showing one review for two proposed memory actions in a sample conversation">
+
+**Always Allow applies to every prompt.** It skips review for all supported actions across apps, including typed and spoken commands, queued requests and follow-up actions. Qwen can misunderstand a request or act on misleading text returned from another app. Nova could send private information, submit an order or confirm a deletion before you can stop it. Voice mode can pick up nearby speech or recordings. Nova cannot verify who is speaking.
 
 Choose **Always Allow…** on a review card or open **Settings → Action approvals**. Read the warning, check the acknowledgment and confirm. If a request is shown, confirming also runs it. The setting stays on after restart and after clearing chat history. It does not grant macOS permissions or change screen-lock, focus or secure-field checks.
 
@@ -83,12 +89,12 @@ To restore reviews, click **Turn Off** in chat, switch it off in Settings or cho
 
 ## How it works
 
-- The text model is [Qwen3 0.6B](https://qwenlm.github.io/blog/qwen3/), the smallest official Qwen3 dense release. Nova uses the local Ollama tag `qwen3:0.6b` on `127.0.0.1:11434`. Nova tries to open Ollama if it is installed. If the model is missing, choose **Download** in Nova settings.
-- Silero VAD detects speech and pauses, then Whisper base.en transcribes each turn locally through whisper.cpp. Voice mode stays on until stopped, interrupted by a device change or suspended by sleep or screen lock. Keep each turn under 26 seconds. In a shared space, enable **Require “Nova”** to filter background speech. The wake name is not speaker authentication.
-- Explicit commands use a limited action vocabulary and support sequences of up to five steps. Less literal commands can go to Qwen for a suggestion. There is no general-purpose shell or code execution tool. Short, concrete requests work best.
-- A separate Qwen decision controls whether to display a reply. Chat uses recent turns and saved memories. Activity receipts, errors, mic state and approval controls remain available even when there is no reply. Model decisions can misclassify speech or skip a useful response. Rephrase or use a direct question if that happens.
+- Nova uses local [Ollama chat](https://docs.ollama.com/api/chat) on `127.0.0.1:11434`. It prefers an installed `qwen3.5:2b-q4_K_M` or `qwen3.5:2b` for multi-step tasks. The original `qwen3:0.6b` remains supported and is the smaller Settings download. The badge shows the selected model. Reopen Nova after installing a different tag.
+- Silero detects speech and pauses. Whisper base.en transcribes a complete turn locally. Keep each recording under 90 seconds including pauses. Sleep, screen lock and device changes stop capture. Optional **Require “Nova”** filters voice input before submission and keeps the name in the transcript. It cannot verify who is speaking.
+- Each accepted request reaches Qwen as one user message with its original spacing and line breaks. Nova supplies available tools and up to five completed exchanges from this session separately. It adds no system persona, examples, hidden time, memory dump or yes/no reply check. Ollama and the model still apply their own chat format and context limit.
+- Nova only executes validated [tool calls](https://docs.ollama.com/capabilities/tool-calling). It returns observations separately, including approved selections and saved memories. Qwen may quote them in replies. There is no general shell or code execution tool. One request can run up to five actions across rounds. A failure can leave earlier steps in effect.
 - Marking and speech recognition are local. Ollama model downloads, opening sites, using networked apps and web searches can use the internet. A browser action can send the search or URL to another service.
-- Audio is processed in memory. By default Nova stores the last 250 turns, including accepted voice transcripts, in a user-only, unencrypted JSON file at `~/Library/Application Support/NovaAssistant/conversation.json`. Use **Clear conversation** or turn off **Keep chat history**. Explicit memories have individual **Forget** buttons. Clear history as well to remove a fact from recent messages. Created notes live in the adjacent `Notes` directory.
+- Audio is processed in memory. By default Nova stores the last 250 turns, including accepted voice transcripts, in a user-only, unencrypted JSON file at `~/Library/Application Support/NovaAssistant/conversation.json`. Use **Clear conversation** to remove turns and reset model context. Turning off **Keep chat history** clears saved turns while leaving the current session in memory. Explicit memories have individual **Forget** buttons. Clear history as well to remove a fact from recent messages. Created notes live in the adjacent `Notes` directory.
 - If a button is missing, duplicated, unlabeled or not accessible, use the exact control label or perform the step yourself. Text fields and window sizing vary by app. Screen drawings are static and do not track moving content. Long answers remain readable in the chat window.
 
 ## Build on Apple silicon
@@ -101,6 +107,8 @@ ollama pull qwen3:0.6b
 ./Scripts/build.sh --install
 open ~/Applications/Nova.app
 ```
+
+For the larger optional model, run `ollama pull qwen3.5:2b-q4_K_M` and reopen Nova. Nova never downloads it automatically.
 
 The first build downloads pinned whisper.cpp source, Whisper base.en and Silero VAD weights. The preparation script checks the source revision and SHA-256 hashes. The build creates `dist/Nova.zip`. The optional install step copies the app to `~/Applications`. Quit Nova before updating. Signing is ad hoc by default. Set `SIGN_IDENTITY` for a stable local signing identity. macOS may ask again about permissions after a rebuild.
 

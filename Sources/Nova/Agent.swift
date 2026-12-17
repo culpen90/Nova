@@ -3,17 +3,34 @@ import NovaCore
 import Observation
 import ServiceManagement
 
+/// A value snapshot for a single user turn. The queue and review card keep the
+/// original wording and recipient while the model or the user is deciding.
 struct Request {
+    /// Unedited composer string or complete accepted Whisper transcript.
     let input: String
+    /// Used only for journal attribution. Both sources follow the same model path.
     let voice: Bool
-    let target: Target?
+    /// Initially captured on submission. Only an executed tool such as open_app
+    /// may replace it for the rest of this request, including subsequent reviews.
+    var target: Target?
+    /// Set when the turn leaves the queue, after any in-flight connection
+    /// probe. Keep that choice through review and tool results even if Settings
+    /// reconnects. A queued draft never selects its own model by content.
+    var model: Qwen.Model = .compact
+    /// Full current turn, beginning with exactly one user message. Pending calls
+    /// and their results stay in this request, outside the persistent journal.
+    var messages: [Qwen.Message] = []
+    /// Track completed steps across rounds to bound loops and avoid silently
+    /// repeating an identical batch when a small model ignores the result.
+    var completed: [Action] = []
 }
 
+/// A single Qwen proposal. The ID and deadline bind consent to this exact
+/// request and batch. No subsequent proposal inherits an Allow once decision.
 struct Review: Identifiable {
     let id = UUID()
     let request: Request
     let actions: [Action]
-    let proposed: Bool
     let deadline: ContinuousClock.Instant
     var targetDescription: String {
         let app = actions.firstIndex(where: { $0.targetsApp })
@@ -36,7 +53,13 @@ final class Agent {
     enum ModelState: String { case checking = "Connecting", ready = "On device", offline = "Ollama offline", missing = "Model missing", downloading = "Downloading" }
     let desktop = Desktop()
     let voice = Voice()
-    private let qwen = Qwen()
+    /// One local client serves connection checks and all conversation rounds.
+    /// Tests inject a client with an isolated, recording HTTP transport.
+    private let qwen: Qwen
+    /// Up to five completed exchanges in this session for natural follow-ups.
+    /// Keep separate roles and full messages. A canceled plan, unfinished user
+    /// turn, tool payload or receipt must never masquerade as a new instruction.
+    private var recent: [Qwen.Message] = []
     private let store: JournalStore
     private let defaults: UserDefaults
     private let reviewTimeout: Duration
@@ -44,6 +67,8 @@ final class Agent {
     private var storageReadable = true
     private(set) var journal = Journal()
     private(set) var model: ModelState = .checking
+    /// Visible local choice. An existing compact install remains sufficient.
+    private(set) var selectedModel: Qwen.Model = .compact
     private(set) var busy = false
     private(set) var drawing = false
     private(set) var review: Review?
@@ -75,12 +100,20 @@ final class Agent {
     var bringForward: (() -> Void)?
     var statusChanged: (() -> Void)?
     @ObservationIgnored private var work: Task<Void,Never>?
+    /// Shared startup or reconnect probe, independent of any one turn. A
+    /// prompt arriving before the badge settles waits for the discovered tag
+    /// instead of racing the probe and sending to a possibly absent compact tag.
+    @ObservationIgnored private var connection: Task<Void, Never>?
     @ObservationIgnored private var expiry: Task<Void,Never>?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var automaticWork: UUID?
 
+    /// Restore the journal for display and preferences for this Mac. Start with
+    /// fresh model context. Optional clients and executors let tests exercise
+    /// real routing without an Ollama server, microphone or external app.
     init(store: JournalStore = JournalStore(), defaults: UserDefaults = .standard,
-         reviewTimeout: Duration = .seconds(90), executor: PlanExecutor? = nil) {
+         reviewTimeout: Duration = .seconds(90), qwen: Qwen = Qwen(), executor: PlanExecutor? = nil) {
+        self.qwen = qwen
         self.store = store
         self.defaults = defaults
         self.reviewTimeout = reviewTimeout
@@ -97,10 +130,10 @@ final class Agent {
             self?.statusChanged?()
         }
         voice.onText = { [weak self] input in
-            guard let self else { return }
-            if Intent.isStop(input) { self.stopAll(); return }
-            guard let text = Intent.voiceInput(input, requireName: self.requireName) else { return }
-            self.submit(text, voice: true)
+            // An opt-in wake name gates microphone activation only. Never
+            // delete it, strip a courtesy, or treat "cancel" as a local command.
+            guard let self, !self.requireName || Intent.hasWakeName(input) else { return }
+            self.submit(input, voice: true)
         }
         voice.onPhase = { [weak self] in
             self?.statusChanged?()
@@ -113,10 +146,32 @@ final class Agent {
         }
     }
 
+    /// Select the preferred locally installed tool-capable model. A successful
+    /// lookup with no supported tag enables the existing compact download.
+    /// Do not confuse that state with a server that has not started yet.
+    private func discoverModel() async throws {
+        let installed = try await qwen.installedModel()
+        selectedModel = installed ?? .compact
+        model = installed == nil ? .missing : .ready
+    }
+
+    /// Share one discovery attempt across the launch task, Settings and a
+    /// first message. Canceling that message must not cancel the badge update.
     func checkModel(startIfNeeded: Bool = false) async {
         if model == .downloading { return }
+        if let connection { return await connection.value }
         model = .checking
-        do { model = try await qwen.available() ? .ready : .missing }
+        let probe = Task { await probeModel(startIfNeeded: startIfNeeded) }
+        connection = probe
+        await probe.value
+        connection = nil
+    }
+
+    /// Probe once on launch or reconnect. When requested, start the user's
+    /// installed Ollama and repeat the same discovery while it warms up.
+    /// Publish the final state on the main actor before releasing waiting turns.
+    private func probeModel(startIfNeeded: Bool) async {
+        do { try await discoverModel() }
         catch {
             if startIfNeeded, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.electron.ollama")
                 ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.ollama.ollama")
@@ -127,10 +182,7 @@ final class Agent {
                 _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
                 for _ in 0..<12 {
                     try? await Task.sleep(for: .milliseconds(500))
-                    if let available = try? await qwen.available() {
-                        model = available ? .ready : .missing
-                        return
-                    }
+                    if (try? await discoverModel()) != nil { return }
                 }
             }
             model = .offline
@@ -176,59 +228,97 @@ final class Agent {
         save()
     }
 
+    /// Cancel pending callbacks and discard session context as well as saved
+    /// turns. Otherwise Qwen could still see a conversation the user cleared.
     func clearHistory() {
         stopAll()
+        recent.removeAll()
         journal.turns.removeAll()
         save()
     }
 
-    func submit(_ text: String, voice: Bool = false) {
-        let input = text.trimmed
-        guard !input.isEmpty else { return }
-        if Intent.isStop(input) { stopAll(); return }
+    /// Accept a complete turn or reject it as a unit. The caller can clear its
+    /// draft only on success. Check for blank input on a copy, with no character
+    /// cutoff, substitutions or content-dependent routing. Block new work while
+    /// a decision is pending so nearby speech cannot confirm or replace it.
+    @discardableResult
+    func submit(_ text: String, voice: Bool = false) -> Bool {
+        guard !text.trimmed.isEmpty else { return false }
         if review != nil || warning != nil {
             if !voice { problem = "Approve or cancel the pending request first." }
-            return
+            return false
         }
-        if input.count > 4000 || queue.count >= 4 {
-            problem = input.count > 4000 ? "Use 4,000 characters or fewer." : "The request queue is full. Please try again shortly."
-            return
+        guard queue.count < 4 else {
+            problem = "The request queue is full. Please try again shortly."
+            return false
         }
-        let request = Request(input: input, voice: voice, target: desktop.target())
+        let request = Request(input: text, voice: voice, target: desktop.target())
         if busy { queue.append(request) } else { begin(request) }
+        return true
     }
 
-    /// Resolve conversational references before choosing the approval path,
-    /// including in a move-then-click plan. If no safe binding exists, reject
-    /// the entire request before executing any prefix. Always Allow changes
-    /// only presentation and never skips this step or the desktop rechecks.
+    /// Start even a familiar command or short acknowledgment at Qwen. Use the
+    /// original value, independent of what was saved or displayed. Queued turns
+    /// pick up only completed exchanges at the time they start.
     private func begin(_ request: Request) {
-        let previous = journal
         record(request.voice ? .voice : .text, request.input)
         desktop.overlay.hideText()
         problem = nil
         start { [self] in
-            if var actions = Intent.parse(request.input) {
-                do { actions = try desktop.resolveReferences(actions, target: request.target) }
-                catch {
-                    record(.issue, error.localizedDescription)
-                    try await respond(request, result: Outcome(text: error.localizedDescription, context: .failure), previous: previous)
-                    return
-                }
-                if actions.contains(where: \.review) {
-                    try await reviewOrRun(actions, request: request, proposed: false)
-                } else {
-                    try await execute(actions, request: request)
-                }
-            } else if Intent.mayBeRequest(request.input), let suggestion = try await qwen.propose(request.input) {
+            if let connection {
+                status = "Connecting…"
+                await connection.value
                 try Task.checkCancellation()
-                try await reviewOrRun([suggestion], request: request, proposed: true)
-            } else {
-                try await respond(request, result: nil, previous: previous)
             }
+            var turn = request
+            turn.model = selectedModel
+            turn.messages = [.user(request.input)]
+            try await ask(turn)
         }
     }
 
+    /// One inference can answer, ask for clarification, or request several
+    /// tools. Decode and validate the whole proposal before the first action,
+    /// including reference binding and URL validation. A tool is never inferred
+    /// from prose, even if the model returns JSON or a literal Mac command.
+    private func ask(_ request: Request) async throws {
+        status = "Thinking…"
+        let reply = try await qwen.chat(request.messages, history: recent, model: request.model)
+        try Task.checkCancellation()
+        model = .ready
+        if reply.calls.isEmpty {
+            recent.append(.user(request.input))
+            recent.append(reply)
+            if recent.count > 10 { recent.removeFirst(2) }
+            record(.reply, reply.content)
+            desktop.overlay.show(reply.content)
+            return
+        }
+
+        // Bound execution, not the prompt. Repeated calls across rounds can
+        // duplicate a click or note. Deliberately repeated steps in a single
+        // review remain visible as distinct operations.
+        guard request.completed.count + reply.calls.count <= 5 else {
+            throw NovaError("Qwen reached the five-action limit. Check completed steps before continuing.")
+        }
+        let actions = try desktop.resolveReferences(reply.calls.map(Intent.action), target: request.target)
+        for action in actions where action.verb == .site { _ = try Desktop.site(action.value) }
+        guard !request.completed.suffix(actions.count).elementsEqual(actions) else {
+            throw NovaError("Qwen repeated a completed proposal. Check the result before continuing.")
+        }
+        var pending = request
+        pending.messages.append(reply)
+        if actions.contains(where: \.review) {
+            try await reviewOrRun(actions, request: pending)
+        } else {
+            try await execute(actions, request: pending)
+        }
+    }
+
+    /// Own the task until a reply, a pending review or a failure. A Stop can
+    /// arrive between submit and the first actor turn, or during a model call.
+    /// Check before touching status and before advancing the queue so a canceled
+    /// generation cannot resurrect an old turn or disturb its replacement.
     private func start(_ body: @escaping @MainActor () async throws -> Void) {
         let id = UUID()
         generation = id
@@ -236,8 +326,11 @@ final class Agent {
         status = "Working…"
         statusChanged?()
         work = Task {
-            do { try await body() }
-            catch {
+            guard id == generation else { return }
+            do {
+                try Task.checkCancellation()
+                try await body()
+            } catch {
                 if id == generation, !Task.isCancelled {
                     if error is URLError { model = .offline }
                     let issue = error is URLError ? "Can’t reach local Ollama. Reconnect in Settings." : error.localizedDescription
@@ -262,17 +355,18 @@ final class Agent {
         }
     }
 
-    private func reviewOrRun(_ actions: [Action], request: Request, proposed: Bool) async throws {
+    /// Pause this batch with its tool-call context intact. No work runs while
+    /// approval is pending. Always Allow records the proposed values before
+    /// dispatch and remains cancelable while later model rounds are in flight.
+    private func reviewOrRun(_ actions: [Action], request: Request) async throws {
         try Task.checkCancellation()
         if alwaysAllow {
             automaticWork = generation
-            if proposed {
-                record(.activity, "Always Allow · Qwen suggested " + actions.map(\.label).joined(separator: ", "))
-            }
+            record(.activity, "Always Allow · Qwen suggested " + actions.map(\.label).joined(separator: ", "))
             try await execute(actions, request: request)
             return
         }
-        let review = Review(request: request, actions: actions, proposed: proposed, deadline: .now + reviewTimeout)
+        let review = Review(request: request, actions: actions, deadline: .now + reviewTimeout)
         self.review = review
         bringForward?()
         expiry = Task { [weak self] in
@@ -360,60 +454,49 @@ final class Agent {
         statusChanged?()
     }
 
+    /// Execute exactly this validated batch. The test executor stops at the
+    /// dispatch boundary. Production carries the live target forward and pairs
+    /// each successful result with its own call. Stop at the first failure,
+    /// since retrying an ambiguous dispatch could perform it twice. Completed
+    /// steps remain visible and cannot be rolled back by canceling a later one.
+    /// Terminate at a failing tool rather than giving the model another chance
+    /// to repeat a potentially successful external operation.
     private func execute(_ actions: [Action], request: Request) async throws {
         try Task.checkCancellation()
         if let executor { return try await executor(actions, request) }
-        var target = request.target
-        var results = [Outcome]()
-        do {
-            for (index, action) in actions.enumerated() {
-                try Task.checkCancellation()
-                if index > 0 { try await Task.sleep(for: .milliseconds(300)) }
-                status = "Step \(index + 1) of \(actions.count)"
-                let outcome: Outcome
-                switch action.verb {
-                case .guide:
-                    outcome = try await desktop.guide(action.value, target: target, model: qwen)
-                case .remember:
-                    try journal.remember(action.value)
-                    outcome = Outcome(text: "Saved to memory.")
-                case .memory:
-                    outcome = Outcome(text: journal.memories.isEmpty ? "You haven’t saved any memories yet." :
-                        journal.memories.joined(separator: "\n"), context: .info)
-                default:
-                    outcome = try await desktop.run(action, target: &target, appendMark: results.contains { $0.context == .mark })
-                }
-                try Task.checkCancellation()
-                results.append(outcome)
-                if outcome.context != .info { record(.activity, outcome.text) }
-            }
-        } catch {
-            try Task.checkCancellation()
-            let issue = error.localizedDescription
-            record(.issue, issue)
-            try await respond(request, result: Outcome(text: issue, context: .failure), previous: Journal())
-            return
+        var turn = request
+        guard let calls = turn.messages.last?.calls, calls.count == actions.count else {
+            throw NovaError("The pending steps no longer match Qwen’s request.")
         }
-        guard let last = results.last, actions.last?.verb != .clear else { return }
-        let information = results.filter { $0.context == .info }
-        let outcome = information.isEmpty ? last :
-            Outcome(text: information.map(\.text).joined(separator: "\n"), context: .info,
-                    selection: information.compactMap(\.selection).first)
-        try await respond(request, result: outcome, previous: Journal())
-    }
-
-    private func respond(_ request: Request, result: Outcome?, previous: Journal) async throws {
-        status = "Thinking…"
-        let decision = try await qwen.needsReply(request.input, context: result?.context ?? .conversation)
-        try Task.checkCancellation()
-        model = .ready
-        guard decision else { return }
-        status = "Writing…"
-        let answer: String
-        if let result, result.selection == nil { answer = result.text }
-        else { answer = try await qwen.answer(request.input, history: previous, selection: result?.selection) }
-        try Task.checkCancellation()
-        if result == nil || result?.context == .info { record(.reply, answer) }
-        desktop.overlay.show(answer)
+        for (index, action) in actions.enumerated() {
+            try Task.checkCancellation()
+            if index > 0 { try await Task.sleep(for: .milliseconds(300)) }
+            status = "Step \(index + 1) of \(actions.count)"
+            let outcome: Outcome
+            switch action.verb {
+            case .stopListening:
+                voice.stop()
+                outcome = Outcome(text: "Voice input off.")
+            case .remember:
+                try journal.remember(action.value)
+                outcome = Outcome(text: "Saved to memory.")
+            case .memory:
+                // Keep a recall receipt instead of copying the entire memory
+                // store into the persistent activity log on every lookup.
+                let facts = journal.memories.isEmpty ? "You haven’t saved any memories yet." :
+                    journal.memories.joined(separator: "\n")
+                outcome = Outcome(text: "Checked saved memories.", result: facts)
+            default:
+                outcome = try await desktop.run(action, target: &turn.target,
+                                                appendMark: turn.completed.contains(where: \.isMark))
+            }
+            try Task.checkCancellation()
+            turn.completed.append(action)
+            record(.activity, outcome.text)
+            // Only this role receives raw selection data. The activity log
+            // gets a receipt. As with any summary, Qwen can quote it in a reply.
+            turn.messages.append(.result(outcome.result ?? outcome.text, for: calls[index]))
+        }
+        try await ask(turn)
     }
 }

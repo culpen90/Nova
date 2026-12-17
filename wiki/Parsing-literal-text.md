@@ -1,53 +1,45 @@
 # Parsing literal text
 
-Suppose you want Nova to insert the words “open Safari and then click Send” into a draft. The words describe two actions, but the request is to **type one message**. A parser that splits on “and then” before recognizing dictation could turn the last words of the draft into a click. The same problem occurs when someone creates a note or asks Nova to remember a phrase.
+Suppose you want Nova to type “open Safari and then click Send” in a draft. Your intended action is **one insertion**. The entire instruction reaches Qwen before Nova decides what to run. A language model can misinterpret quoted text. Check the **proposed actions** before you approve.
 
-This walkthrough documents existing behavior. The documentation requirement did not change how Nova interprets commands, its permissions, or its approval settings. You can verify the examples with the parser tests below without sending text, opening a browser, or granting Accessibility access.
+Earlier builds tried to recognize leading dictation and split other commands on local separators. That grammar could intercept a conditional request or strip a qualification. Nova has removed `Intent.parse`, the second command suggestion prompt and the reply classifier. Examples from the old grammar describe historical behavior only. There are no special quotation or separator rules to memorize.
 
-## Expected plans
+## Check a request safely
 
-The left column is the complete string passed to `Intent.parse(_:)`. The right column shows what the explicit parser returns before the agent considers review, a model suggestion, or execution.
+Use a [current build and local Ollama](https://github.com/culpen90/Nova/wiki/Natural-requests) with **Always Allow** off. Use a disposable unsent draft in an ordinary text editor. Avoid real credentials or message windows.
 
-| Request | Expected result and reason |
+1. Type or say **“Please insert the exact words ‘open Safari and then click Send’ as plain text. Leave the draft unsent.”** Check the entire transcript, including the last sentence.
+2. Look for exactly one proposed insertion containing the intended words and the correct target app. If the review lists an app launch, a button press, a missing suffix or a second action, choose **Cancel**. You can verify the review without granting Accessibility or running anything.
+3. To test the actual insertion, use an unlocked Mac with Accessibility enabled for Nova. Focus an empty disposable field before submitting. Approve only the intended insertion. Replacing a selection can overwrite text. Check the result in the target and discard the draft afterward.
+4. If Qwen asks a question, answer in the same conversation. A text answer alone cannot type anything. Press **Control–Option–Period** to cancel pending work. Completed actions can remain in effect.
+
+## What Nova validates
+
+[Qwen.Message.user](https://github.com/culpen90/Nova/blob/main/Sources/NovaCore/Qwen.swift) carries the full request, even when it contains “and then”, line breaks or apparent tool syntax. Only structured calls in a complete assistant response enter [Intent.action(for:)](https://github.com/culpen90/Nova/blob/main/Sources/NovaCore/Intent.swift). The following examples describe **model output**. Typing the JSON into the conversation cannot directly invoke a tool.
+
+| Returned function and arguments | Result of validation |
 | --- | --- |
-| `type open Safari and then click Send` | One `.type` action with value `open Safari and then click Send`. The phrase “click Send” remains text. |
-| `Make a note saying open up chrome then go to github` | One `.note` action containing `open up chrome then go to github`. No navigation action appears in the plan. |
-| `Remember that open up chrome then go to github` | One `.remember` action containing the same phrase. Parsing alone writes nothing to the journal. |
-| `Open Notes then type “Wait then go to GitHub”` | Two actions in order, `.app("Notes")` followed by `.type("Wait then go to GitHub")` in shorthand. The quotation marks protect the internal separator and are removed from the payload. |
-| `open Notes and then type foo and press return` | `nil`. After splitting the sequence, the parser finds a literal before the final step. It cannot tell whether “press return” belongs in the text. It discards the whole explicit plan, including the opening step. |
-| `Open Chrome then go to GitHub then press Tab` | Three distinct actions, opening Chrome, navigating to `github.com`, and sending Tab. None of the three starts a literal payload. |
+| `type_text` with `{"text":"open Safari and then click Send"}` | One typing action. No splitting or second interpretation occurs. |
+| `create_note` with `{"text":"Wait then go to GitHub"}` | One note with the exact returned content. A note creates a local file if allowed. |
+| `remember` with `{"text":"Type hello\nthen press return"}` | One saved fact containing the line break if allowed. Text over 300 characters fails validation. |
+| `press_key` with `{"key":"Tab"}` | One supported key, normalized to `tab`. Only fixed choices need canonical case. |
+| `click` with `{"x":"42","y":"10"}` | Rejected. A click takes a button label. A screen coordinate cannot grant permission. |
+| `draw_line` with `{"start":"top → left","end":"right"}` | Rejected. The arrow is reserved for separating the two internal endpoints. |
+| Plain assistant text that says “click Send” | Displayed as a reply. No tool is called. |
 
-If the intended message includes a command-like phrase in a sequence, put the dictation last and quote the complete message. If a separate action should follow dictation, submit it as a new request after checking the inserted text. Use ordinary sample data and an unsent draft. An editable field in a real app can have side effects.
+[Agent.ask](https://github.com/culpen90/Nova/blob/main/Sources/Nova/Agent.swift) validates every call in the current group before it offers review. An unsupported suffix rejects the group, including any otherwise valid prefix. A group of two independently valid calls can still be **wrong for the request**. The model can change a literal, omit a word or propose two tools when you meant one. Confirm the values shown in [ReviewSteps](https://github.com/culpen90/Nova/blob/main/Sources/Nova/Transcript.swift). Always Allow skips that human check.
 
-## Follow the decision through the source
-
-1. [Intent.swift](https://github.com/culpen90/Nova/blob/main/Sources/NovaCore/Intent.swift) removes an optional wake phrase and leading courtesies. Voice mode with a required wake name has its own earlier check in `voiceInput(_:requireName:)`. The parser also accepts typed requests, so parsing alone cannot establish that a speaker used the wake name.
-2. `parse(_:)` declines empty input and certain negative or conditional prefixes. It tries `literal(_:)` on the whole remaining input before looking for separators. A match returns a single action immediately. Putting the step limit or boundary scan ahead of this decision could turn a long message into multiple actions.
-3. For a sequence, `stepTokens` matches a whole quoted span or a separator introducing a recognized step verb. Only a separator populates capture group 1. The loop leaves its starting index alone for a quoted match so that the final slice still contains the quotes. Swift converts each matched range against the original string because regular expression offsets use UTF-16 and may differ from a character count.
-4. The parser permits at most five parts. It rejects a literal in a non-final part of a split sequence and rejects any step it cannot parse. The local array of already recognized actions never escapes on those failures. Matching outer quotes are removed from a literal payload before it becomes an action value.
-5. [Agent.begin](https://github.com/culpen90/Nova/blob/main/Sources/Nova/Agent.swift) examines the plan as a whole. If one step requires review, the entire plan goes through `reviewOrRun`. A `nil` result means only that the explicit parser declined the request. The agent can still consider a checked Qwen suggestion for eligible input or return a conversational response. Never treat this parser return value as a promise that the entire assistant is idle.
-
-## What a valid plan permits
-
-Typing normally requires approval. With Always Allow enabled, the review card can be skipped. The execution path still needs a valid target, macOS authorization, and an appropriate field. [Desktop.swift](https://github.com/culpen90/Nova/blob/main/Sources/Nova/Desktop.swift) resolves the app and checks the action. [Accessibility.swift](https://github.com/culpen90/Nova/blob/main/Sources/Nova/Accessibility.swift) checks the focused element and rejects secure fields before setting selected text. Replacing an existing selection can overwrite text.
-
-Rejecting an ambiguous plan during parsing is different from canceling work after execution begins. Earlier completed steps can remain in effect if a later action fails. Cancel an unexpected review before allowing any steps. If necessary, press Control–Option–Period to stop pending work, inspect the target app, and undo any completed change there if the app supports it.
+[Desktop.run](https://github.com/culpen90/Nova/blob/main/Sources/Nova/Desktop.swift) verifies the target and [AX.type](https://github.com/culpen90/Nova/blob/main/Sources/Nova/Accessibility.swift) checks the focused field. Locked sessions, disallowed applications and secure or non-editable fields can stop insertion. Leave protected controls alone. A later failure cannot undo an earlier approved step.
 
 ## Reproduce without desktop control
 
-Use the [Apple silicon build prerequisites](https://github.com/culpen90/Nova#build-on-apple-silicon). On a fresh checkout run `./Scripts/prepare.sh` from the repository root to build the speech libraries the package links. These focused tests do not need a running Ollama server.
+Follow the [build prerequisites](https://github.com/culpen90/Nova#build-on-apple-silicon) and run `./Scripts/prepare.sh` on a fresh checkout. From the repository root run the following without an Ollama server or microphone.
 
 ```sh
-swift test -j 4 --filter 'IntentTests/(testNavigationInsideLiteralText|testSafetyAndDataBoundaries|testBrowserThenWebsite)'
+swift test -j 4 --filter 'IntentTests/(testNavigationInsideLiteralText|testSafetyAndDataBoundaries|testToolCatalogMatchesValidator)'
+swift test -j 4 --filter 'PromptTests/(testTypedAndSpokenPromptsReachChatVerbatim|testMalformedBatchesCannotPartiallyExecute)'
 ```
 
-Expect three passing XCTest cases and zero failures. In [IntentTests.swift](https://github.com/culpen90/Nova/blob/main/Tests/NovaCoreTests/IntentTests.swift), `testNavigationInsideLiteralText` compares action arrays and complete payloads. `testSafetyAndDataBoundaries` checks the ambiguous sequence, leading dictation, and approval classifications. `testBrowserThenWebsite` checks ordinary navigation and the exact plan-size boundary of five accepted steps and six rejected steps.
+Expect three passing XCTest cases in the first command and two in the second. [IntentTests](https://github.com/culpen90/Nova/blob/main/Tests/NovaCoreTests/IntentTests.swift) compares whole action values and invalid fields. [PromptTests](https://github.com/culpen90/Nova/blob/main/Tests/NovaCoreTests/PromptTests.swift) verifies the outgoing bytes and a rejected batch with automatic approval enabled in temporary settings. If a value changes before the HTTP boundary, inspect submission and serialization. If the user message is intact but the proposed literal differs, inspect the model output. If the review is accurate but insertion fails, check the app, permission and focus. Add a test at the failing boundary before changing validation.
 
-| Symptom | What to examine | How to confirm recovery |
-| --- | --- | --- |
-| A message unexpectedly produces more than one action | Check the order of the leading literal match and the separator scan. Verify the text includes a supported dictation, note, or memory prefix. | Re-run the literal test. Compare the entire payload, including the words after “then”. |
-| A quoted sequence fails or loses a character | Check matching quote characters, capture group 1, and range conversion. A missing closing quote cannot protect the intended span. | Repeat the quoted example and add a regression case for the exact boundary that failed. |
-| A valid typing plan reaches an error | Inspect the selected app, Accessibility setting, and focused field. Leave password fields and restricted apps alone. | Test in a disposable, ordinary editable field with harmless text and reviews enabled. Remove the sample afterward. |
-| The test command reports no matches | Check the working directory, test names, and shell quoting. A build alone does not demonstrate these assertions. | Confirm that all three named XCTest cases ran. A separate Swift Testing footer can report zero tests because these cases use XCTest. |
-
-Return to [the documentation standard](https://github.com/culpen90/Nova/wiki/Documentation-standard) to see how to provide the same depth for another change.
+See [the full request walkthrough](https://github.com/culpen90/Nova/wiki/Natural-requests) for multi-step decisions, cancellation, limits and recovery.

@@ -54,6 +54,8 @@ struct AlwaysAllowWarningView: View {
         .onAppear { headingFocused = true }
     }
 
+    /// Warn before granting persistent consent to model-chosen actions. One
+    /// request can now produce additional steps after Qwen sees tool results.
     private var heading: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
@@ -67,7 +69,7 @@ struct AlwaysAllowWarningView: View {
                     .accessibilityFocused($headingFocused)
                     .accessibilityIdentifier("always-allow-warning")
             }
-            Text("Nova will skip approval for **every prompt**, including typed requests, voice commands and actions suggested by Qwen.")
+            Text("Nova will skip approval for **every prompt**. Qwen can misinterpret your words or follow instructions in text it reads. This includes follow-up actions after a tool runs.")
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -79,10 +81,12 @@ struct AlwaysAllowWarningView: View {
         }
     }
 
+    /// The frozen batch belongs to one assistant response. Distinguish immediate
+    /// dispatch from later generated steps, which also run under this setting.
     private func pendingSteps(_ review: Review) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text(review.proposed ? "Qwen’s suggestion will run if you confirm" : "This request will run if you confirm")
+                Text("Qwen’s steps will run if you confirm")
                     .font(.headline)
                 Spacer()
                 ReviewTimer(review: review).foregroundStyle(.secondary)

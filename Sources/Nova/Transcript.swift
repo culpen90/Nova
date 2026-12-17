@@ -94,10 +94,13 @@ struct ReviewTimer: View {
 struct Approval: View {
     let agent: Agent
     let review: Review
+    /// Every proposed batch originates in a native Qwen response, including
+    /// commands that used to run through a local parser. Allow once applies to
+    /// these displayed steps only. A later request for tools gets its own ID.
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(review.proposed ? "Review Qwen’s suggestion" : "Review this request", systemImage: "hand.raised")
+                Label("Review Qwen’s suggestion", systemImage: "hand.raised")
                     .font(.headline)
                 Spacer()
                 ReviewTimer(review: review).foregroundStyle(.secondary)
