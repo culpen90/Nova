@@ -8,7 +8,7 @@ The [cursor preview](https://github.com/culpen90/Nova/blob/main/docs/images/nova
 
 ## Try it without controlling another app
 
-Use a [build containing this change](https://github.com/culpen90/Nova#build-on-apple-silicon) on an unlocked Apple silicon Mac. Open chat with **Control–Option–N**. Type a request and press Return, or use **Control–Option–Space** for voice after granting Microphone access. Use the wake name if required in Settings. The explicit commands use the same parser for both paths. A model response is optional. Look at the pointer and the activity receipt even when Nova answers quietly.
+Use a [build containing this change](https://github.com/culpen90/Nova#build-on-apple-silicon) on an unlocked Apple silicon Mac. Open chat with **Control–Option–N**. Type a request and press Return, or use **Control–Option–Space** for voice after granting Microphone access. Use the wake name if required in Settings. Both paths send the [complete request to local Qwen](https://github.com/culpen90/Nova/wiki/Natural-requests). These examples show the intended results when the matching tools run. Check the proposed destination, choose **Allow once** when appropriate, then verify the pointer and activity receipt. A text answer alone does not move the cursor.
 
 | Request | What to look for |
 | --- | --- |
@@ -33,8 +33,8 @@ Start with a disposable window and a harmless button. The examples below use the
 1. Switch to the target app and keep its window visible. Ask “List the buttons” to check the labels. You can return to Nova’s chat. It remembers the last regular app and can bring it back to the front.
 2. Say “Move your cursor to the Blueberry button”. The pointer alone moves. “Point to Blueberry” also draws an outline and arrow. The pointer does not activate buttons along its path.
 3. Say “Hover over Blueberry”. Check the target and step, then choose **Allow once**. Nova sends one native mouse move to that app’s window. Some apps reveal menus or previews. Others ignore synthetic movement or consult the physical pointer. A hover receipt confirms dispatch only.
-4. With the pointer still visible, say “Click there”. Verify **Click “Blueberry”** and the app in the review. Choose **Cancel** to send nothing. To try a complete request, say “Move your cursor to Blueberry then click there”. Both steps wait for a single approval. A brief turquoise ring acknowledges a successful press or sent wheel event.
-5. To aim at a scrollable pane, move Nova’s cursor to a position within it and say “Scroll down”. Nova uses the current eligible position inside the same app’s focused window. Otherwise it aims at the window center. A missing or unverified window stops the action. Scrolling keeps its existing policy and normally runs immediately.
+4. With the pointer still visible, say “Click there”. Verify **Click “Blueberry”** and the app in the review. Choose **Cancel** to send nothing. To try a complete request, say “Move your cursor to Blueberry then click there”. When Qwen proposes both steps together, the entire group waits for one approval. If it requests a click after a move has finished, check the new review separately. A brief turquoise ring acknowledges a successful press or sent wheel event.
+5. To aim at a scrollable pane, move Nova’s cursor to a position within it and say “Scroll down”. Nova uses the current eligible position inside the same app’s focused window. Otherwise it aims at the window center. A missing or unverified window stops the action. Review the proposed scroll before allowing it.
 
 A normal named click also moves Nova’s cursor. Presses and hovers require an exact, unique, pressable Accessibility control. Nova does not click arbitrary pixels, turn OCR into a button, or use the physical mouse as a fallback. “Click that” can still refer to a named button marked by a circle, box or underline. “Click there” specifically needs a cursor reference. A line, a position alone, an expired reference or a mark in another app cannot supply the required button. After a scroll or press, name the button again.
 
@@ -44,18 +44,19 @@ A normal named click also moves Nova’s cursor. Presses and hovers require an e
 
 ### From a request to a reviewed action
 
-[Intent.swift](https://github.com/culpen90/Nova/blob/main/Sources/NovaCore/Intent.swift) recognizes an explicit move, show, hide or hover in a single step. A show is a move with an empty destination. The grammar preserves coordinate commas and the usual [literal text boundaries](https://github.com/culpen90/Nova/wiki/Parsing-literal-text). For example, “Type move your cursor to Blueberry then click there” stays one typing request. It cannot move the pointer or trigger an additional click.
+[Intent.action(for:)](https://github.com/culpen90/Nova/blob/main/Sources/NovaCore/Intent.swift) validates structured calls for moves, pointing, drawing, hiding and hovering. Showing the cursor is a move with an empty destination. Coordinate commas are part of the tool argument. A [typing value](https://github.com/culpen90/Nova/wiki/Parsing-literal-text) containing “move your cursor then click there” remains data. Check the proposed tools because the model can misunderstand dictation.
 
-[Agent.begin](https://github.com/culpen90/Nova/blob/main/Sources/Nova/Agent.swift) calls [Desktop.resolveReferences](https://github.com/culpen90/Nova/blob/main/Sources/Nova/Desktop.swift) before choosing the approval path. A standalone reference takes its label from a current mark in the request’s app. In a sequence, “click there” borrows only the immediately preceding move, point or hover label. Execution still needs the actual named element from that step. A partial name might suffice to point but fail an exact chained press. Use the full label.
+[Agent.ask](https://github.com/culpen90/Nova/blob/main/Sources/Nova/Agent.swift) calls [Desktop.resolveReferences](https://github.com/culpen90/Nova/blob/main/Sources/Nova/Desktop.swift) before choosing the approval path. When Qwen requests a relative target such as `there`, a standalone reference takes its label from a current mark in the request’s app. In a sequence, “click there” borrows only the immediately preceding move, point or hover label. Execution still needs the actual named element from that step. A partial name might suffice to point but fail an exact chained press. Use the full label.
 
 | Action | Requests review by default | Identifies a target app in review | How it can affect the desktop |
 | --- | --- | --- | --- |
-| Move, show, hide, point | No | No | Position or hide an indicator. A label lookup can activate the target app. |
+| Move, show, point | Yes | No | Position the indicator. A label lookup can activate the target app. |
+| Hide | No | No | Dismiss the pointer. |
 | Hover | Yes | Yes | Send a mouse move to the verified window. |
 | Click or resolved pointed click | Yes | Yes | Perform one Accessibility press. |
-| Scroll | No | Yes | Send a six-line wheel event in one direction. |
+| Scroll | Yes | Yes | Send a six-line wheel event in one direction. |
 
-A plan containing any reviewed action waits in full. [Qwen’s suggestion path](https://github.com/culpen90/Nova/blob/main/Sources/NovaCore/Qwen.swift) still has a limited vocabulary and separate review routing. It cannot manufacture the internal pointed-click action. A guide request can show a suggested control and bind a visible named reference. It generates no mouse input by itself.
+A group containing any reviewed action waits in full. [Qwen](https://github.com/culpen90/Nova/blob/main/Sources/NovaCore/Qwen.swift) cannot request the internal pointed-click action directly. It can ask to list controls, examine the returned labels, then request a point. Only the live accessible target can supply a reference. If Qwen supplies a specific button label instead of `there`, that is an ordinary named click. Verify the name carefully.
 
 ### From a location to a visible pointer
 
@@ -97,9 +98,9 @@ swift test -j 4
 NOVA_LIVE=1 swift test -j 4
 ```
 
-- [CursorTests.swift](https://github.com/culpen90/Nova/blob/main/Tests/NovaCoreTests/CursorTests.swift) checks parser boundaries and both typed and simulated voice review using a temporary journal and substitute executor. A private preference suite also checks that the hover warning requires acknowledgment and that an automatic move-and-click plan still contains the guarded reference. It also tests negative display origins, the real click-through panel, independent drawings, cancellation and expiry. Set `NOVA_RENDER` to an existing directory to export `cursor.png` from the view alone. Remove the exported image when finished.
+- [CursorTests.swift](https://github.com/culpen90/Nova/blob/main/Tests/NovaCoreTests/CursorTests.swift) checks tool boundaries and both typed and simulated voice review using scripted Ollama responses, a temporary journal and a substitute executor. A private preference suite also checks that the hover warning requires acknowledgment and that an automatic move-and-click plan still contains the guarded reference. It also tests negative display origins, the real click-through panel, independent drawings, cancellation and expiry. Set `NOVA_RENDER` to an existing directory to export `cursor.png` from the view alone. Remove the exported image when finished.
 - [ControlTests.testControlWindow](https://github.com/culpen90/Nova/blob/main/Tests/NovaCoreTests/ControlTests.swift) requires Accessibility for the test host and temporarily activates a [disposable AppKit fixture](https://github.com/culpen90/Nova/blob/main/Tests/Fixtures/ControlWindow.swift). Keep your mouse still during the comparison. A separate scroll view must receive the off-center point and move its document down. The window must report hover over Blueberry with no press. Hiding the cursor or moving the button must invalidate pending clicks. The test waits for the restored frame and hit to agree, then checks a fresh press, the unchanged hardware pointer and rejection of typing in a secure field.
-- The fixture writes only temporary test receipts. The parent terminates it and removes the temporary directory. The fixture exits independently after 20 seconds if interrupted. A skipped case means the relevant live behavior remains unverified. The full live suite also requires local Ollama with `qwen3:0.6b`. The simulated display tests cannot verify a physical multi-monitor setup.
+- The fixture writes only temporary test receipts. The parent terminates it and removes the temporary directory. The fixture exits independently after 20 seconds if interrupted. A skipped case means the relevant live behavior remains unverified. The full live suite also requires local Ollama and a [supported Qwen model](https://github.com/culpen90/Nova/wiki/Natural-requests). The simulated display tests cannot verify a physical multi-monitor setup.
 
 Before changing cursor geometry, confirm the drawn tip maps back to the requested screen point on both sides of a display boundary. Before changing event construction, verify receipt and document movement in the other process. A successful call to post the event proves neither. Keep click eligibility separate from drawing and OCR. Run the [documentation checks](https://github.com/culpen90/Nova/wiki/Documentation-checks) after committing.
 

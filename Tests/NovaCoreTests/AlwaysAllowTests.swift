@@ -9,11 +9,14 @@ final class AlwaysAllowTests: XCTestCase {
     private var plans: [[Action]] = []
     private var inputs: [Bool] = []
 
-    // Substitute only the final executor. Recognition, routing, queueing,
-    // confirmation, cancellation and persistence use the production agent.
-    private func makeAgent(timeout: Duration = .seconds(90), executor: Agent.PlanExecutor? = nil) -> Agent {
+    /// Substitute the HTTP responses and final dispatcher only. The real
+    /// agent validates model proposals and handles queueing, confirmation,
+    /// cancellation and persistence. Relaunches share just this test's suite
+    /// and journal. No setting or desktop change can escape the fixture.
+    private func makeAgent(_ replies: [ModelFixture.Reply] = [], timeout: Duration = .seconds(90),
+                           executor: Agent.PlanExecutor? = nil) -> Agent {
         let agent = Agent(store: JournalStore(directory: directory), defaults: UserDefaults(suiteName: suite)!,
-                          reviewTimeout: timeout, executor: executor ?? { [weak self] actions, request in
+                          reviewTimeout: timeout, qwen: ModelFixture(replies).client, executor: executor ?? { [weak self] actions, request in
             self?.plans.append(actions)
             self?.inputs.append(request.voice)
         })
@@ -44,8 +47,11 @@ final class AlwaysAllowTests: XCTestCase {
         XCTAssertTrue(agent.alwaysAllow)
     }
 
+    /// A canceled warning must not alter the frozen multi-tool batch or grant
+    /// permission to a subsequent request from the same model.
     func testOpeningOrDismissingWarningCannotGrantPermission() async throws {
-        let agent = makeAgent()
+        let agent = makeAgent([.tools(("open_app", ["app": "chrome"]), ("open_website", ["url": "github.com"])),
+                               .tool("open_website", ["url": "github.com"])])
         XCTAssertFalse(agent.alwaysAllow)
         agent.submit("Open up Chrome then go to GitHub")
         try await idle(agent)
@@ -83,8 +89,17 @@ final class AlwaysAllowTests: XCTestCase {
         agent.decline()
     }
 
+    /// A confirmed batch runs exactly once. Exercise a range of tools with
+    /// interleaved typed and simulated voice turns. Selection and summary both
+    /// start with the same read tool and never touch real selected text here.
     func testGlobalConsentRunsCurrentPlanOnceAndCoversDifferentPrompts() async throws {
-        let agent = makeAgent()
+        let agent = makeAgent([
+            .tools(("open_app", ["app": "chrome"]), ("open_website", ["url": "github.com"])),
+            .tool("open_website", ["url": "example.com"]), .tool("search_web", ["query": "cats"]),
+            .tool("click", ["button": "Share"]), .tool("press_key", ["key": "tab"]),
+            .tool("type_text", ["text": "Good morning"]), .tool("create_note", ["text": "tea"]),
+            .tool("read_selection"), .tool("read_selection")
+        ])
         agent.submit("open up chrome then go to github")
         try await idle(agent)
         let review = try XCTUnwrap(agent.review)
@@ -102,7 +117,7 @@ final class AlwaysAllowTests: XCTestCase {
         let examples: [(String, Action.Verb)] = [
             ("open example.com", .site), ("search for cats", .search), ("click Share", .click),
             ("press tab", .key), ("type Good morning", .type), ("make a note about tea", .note),
-            ("read my selection", .read), ("summarize my selection", .summarize)
+            ("read my selection", .read), ("summarize my selection", .read)
         ]
         for (index, item) in examples.enumerated() {
             let spoken = index.isMultiple(of: 2)
@@ -115,6 +130,8 @@ final class AlwaysAllowTests: XCTestCase {
         XCTAssertEqual(plans.count, examples.count + 1)
     }
 
+    /// Present the same tool proposal after each simulated launch to isolate
+    /// persisted consent from model variability and session context.
     func testSettingsPersistAndTurningOffRestoresApprovals() async throws {
         let agent = makeAgent()
         agent.requestAlwaysAllow(for: nil)
@@ -124,14 +141,14 @@ final class AlwaysAllowTests: XCTestCase {
         try enableFromSettings(agent)
         XCTAssertTrue(plans.isEmpty)
         agent.stopAll()
-        let relaunch = makeAgent()
+        let relaunch = makeAgent([.tool("press_key", ["key": "return"])])
         XCTAssertTrue(relaunch.alwaysAllow)
         relaunch.submit("press return")
         try await idle(relaunch)
         XCTAssertEqual(plans, [[Action(.key, "return")]])
         relaunch.disableAlwaysAllow()
         XCTAssertFalse(relaunch.alwaysAllow)
-        let next = makeAgent()
+        let next = makeAgent([.tool("press_key", ["key": "return"])])
         XCTAssertFalse(next.alwaysAllow)
         next.submit("press return")
         try await idle(next)
@@ -140,8 +157,11 @@ final class AlwaysAllowTests: XCTestCase {
         next.decline()
     }
 
+    /// The physical stop route and timer work independently of Qwen. Spoken
+    /// input during review must not replace that batch or acknowledge a warning.
     func testStopAndExpiryInvalidateTheWarning() async throws {
-        let agent = makeAgent(timeout: .milliseconds(300))
+        let site = ModelFixture.Reply.tool("open_website", ["url": "example.com"])
+        let agent = makeAgent([site, site], timeout: .milliseconds(300))
         for stop in [true, false] {
             agent.submit("open example.com")
             try await idle(agent)
@@ -151,7 +171,7 @@ final class AlwaysAllowTests: XCTestCase {
             agent.acknowledgeWarning(warning.id, understood: true)
             agent.voice.onText?("Hey Nova, click Send")
             XCTAssertTrue(agent.queue.isEmpty)
-            if stop { agent.voice.onText?("stop listening") }
+            if stop { agent.stopAll() }
             else { try await Task.sleep(for: .milliseconds(500)) }
             XCTAssertNil(agent.review)
             XCTAssertNil(agent.warning)
@@ -162,10 +182,12 @@ final class AlwaysAllowTests: XCTestCase {
         }
     }
 
+    /// Hold the first automatic dispatch open. Revoke consent before the
+    /// second turn reaches the model and require a new review for its call.
     func testTurningOffCancelsAutomaticWorkAndReviewsQueuedRequest() async throws {
         var started = false
         var cancelled = false
-        let agent = makeAgent { _, _ in
+        let agent = makeAgent([.tool("press_key", ["key": "tab"]), .tool("click", ["button": "Send"])]) { _, _ in
             started = true
             do { try await Task.sleep(for: .seconds(30)) }
             catch is CancellationError { cancelled = true; throw CancellationError() }
@@ -183,13 +205,15 @@ final class AlwaysAllowTests: XCTestCase {
         XCTAssertTrue(agent.queue.isEmpty)
     }
 
-    func testLiveModelSuggestionsRespectGlobalSetting() async throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["NOVA_LIVE"] == "1", "Requires local Qwen")
-        let agent = makeAgent()
+    /// Neither a polite request nor its wording authorizes the proposal.
+    /// Use identical HTTP responses on both sides of the setting change.
+    func testModelSuggestionsRespectGlobalSetting() async throws {
+        let app = ModelFixture.Reply.tool("open_app", ["app": "Calculator"])
+        let agent = makeAgent([app, app])
         let prompt = "I’d like to use Calculator"
         agent.submit(prompt)
         try await idle(agent)
-        XCTAssertEqual(agent.review?.proposed, true)
+        XCTAssertEqual(agent.review?.actions, [Action(.app, "Calculator")])
         XCTAssertTrue(plans.isEmpty)
         agent.decline()
         try enableFromSettings(agent)

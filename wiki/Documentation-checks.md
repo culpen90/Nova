@@ -5,7 +5,7 @@ Every pull request into `main` must pass **Code and wiki documentation**, includ
 ## Prepare a contribution
 
 1. Create a branch from the current `main`. If you work in a fork, use your upstream Nova remote when comparing with `main`. The examples assume `origin` points to [culpen90/Nova](https://github.com/culpen90/Nova).
-2. Write the in-code documentation next to the changed behavior. For a concrete example, compare [the parser contract](https://github.com/culpen90/Nova/blob/main/Sources/NovaCore/Intent.swift) with [the walkthrough](https://github.com/culpen90/Nova/wiki/Parsing-literal-text).
+2. Write the in-code documentation next to the changed behavior. For a concrete example, compare [the tool validation contract](https://github.com/culpen90/Nova/blob/main/Sources/NovaCore/Intent.swift) with [the walkthrough](https://github.com/culpen90/Nova/wiki/Parsing-literal-text).
 3. Edit one or more files in [`wiki/`](https://github.com/culpen90/Nova/tree/main/wiki) on the same branch. Use ordinary, non-executable UTF-8 Markdown files directly inside that directory. Use ASCII letters and digits with single hyphens between words, for example `wiki/Voice-input.md`. Keep `wiki/Home.md`. Choose a unique name even when ignoring case. Link new pages from a relevant existing page.
 4. Commit the code and the page changes. One PR can contain several commits. Later revisions must keep both explanations accurate. Avoid editing the wiki directly on github.com because a separate edit can conflict with publication.
 

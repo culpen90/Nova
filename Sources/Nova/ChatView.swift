@@ -61,6 +61,8 @@ struct ChatView: View {
         }
     }
 
+    /// Show the discovered model on the existing Settings button. Preserve
+    /// connection status text when local discovery fails or a download runs.
     private var header: some View {
         HStack(spacing: 6) {
             Wave().frame(width: 26, height: 23)
@@ -69,7 +71,7 @@ struct ChatView: View {
             Button { agent.settings = true } label: {
                 HStack(spacing: 6) {
                     Circle().fill(agent.model == .ready ? Color.tealInk : .orange).frame(width: 7, height: 7)
-                    Text(agent.model == .ready ? "Qwen3 0.6B" : agent.model.rawValue)
+                    Text(agent.model == .ready ? agent.selectedModel.title : agent.model.rawValue)
                         .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                 }.padding(.vertical, 6).padding(.horizontal, 9)
                     .background(Color.primary.opacity(0.045), in: Capsule())
@@ -84,11 +86,15 @@ struct ChatView: View {
         }.padding(.horizontal, 20).padding(.bottom, 8).padding(.top, 6)
     }
 
+    /// Keep multi-line drafts intact through Return, the Send button and
+    /// Shift-Return for a newline. Disabling automatic correction helps preserve
+    /// names and code. Only an empty or all-whitespace draft disables Send.
     private var composer: some View {
         VStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 12) {
                 TextField("Message Nova…", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain).font(.system(size: 16)).lineLimit(1...5)
+                    .autocorrectionDisabled(true)
                     .focused($focused).onSubmit(submit)
                     .onKeyPress(.return, phases: .down) { key in
                         if key.modifiers.contains(.shift) { return .ignored }
@@ -139,12 +145,11 @@ struct ChatView: View {
         }.padding(.horizontal, 20).padding(.bottom, 14).padding(.top, 12)
     }
 
+    /// Submit the original string once. Keep the complete editable draft
+    /// if admission fails, for example while four other requests are queued.
+    /// The agent owns admission for both voice and text, including long turns.
     private func submit() {
-        guard !draft.trimmed.isEmpty, draft.count <= 4000, agent.queue.count < 4 else {
-            if draft.count > 4000 { agent.problem = "Use 4,000 characters or fewer." }
-            return
-        }
-        agent.submit(draft)
+        guard agent.submit(draft) else { return }
         draft = ""
         focused = true
     }
@@ -159,14 +164,17 @@ struct Welcome: View {
             ScrollView { intro.padding(.vertical, 18) }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+    /// Examples use the same model route as manually composed turns. Show a
+    /// deterministic keyboard stop while listening. A spoken request to stop
+    /// depends on recognition and Qwen returning the appropriate tool call.
     private var intro: some View {
         VStack(spacing: 0) {
             Wave(active: agent.voice.active).frame(width: 80, height: 64)
                 .shadow(color: Color.iris.opacity(0.17), radius: 12, y: 7)
             Text(agent.voice.active ? "I’m listening" : "What can I help with?")
                 .font(.system(size: 27, weight: .semibold, design: .rounded)).padding(.top, 18)
-            Text(agent.voice.active ? (agent.requireName ? "Start with “Nova”, then speak naturally." : "Pause between requests. Say “stop listening” to finish.") :
-                 "Speak or type. I’ll show replies right on your screen.")
+            Text(agent.voice.active ? (agent.requireName ? "Start with “Nova”, then speak naturally." : "Pause between requests. Press ⌃⌥Space to stop voice.") :
+                 "Describe what you want. Qwen can answer or suggest Mac actions.")
                 .font(.system(size: 14)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).padding(.top, 8)
             VStack(spacing: 8) {

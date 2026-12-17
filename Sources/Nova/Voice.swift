@@ -98,6 +98,10 @@ final class Voice {
         phase = .off
     }
 
+    /// Starting creates a fresh capture generation. Stopping invalidates it,
+    /// so pending recognitions cannot submit after cancellation. Forward each
+    /// complete transcript unchanged on the main actor. An overlong turn stops
+    /// capture and requires a fresh start to avoid sending only its tail.
     func toggle() {
         if active { stop(); return }
         guard DesktopSession.unlocked else { return }
@@ -126,7 +130,7 @@ final class Voice {
                         case .success(.recognizing): self.phase = .recognizing
                         case .success(.empty): self.phase = .listening
                         case .success(.tooLong):
-                            self.problem = "That turn exceeded 26 seconds. Start voice again and try a shorter request."
+                            self.problem = "That turn exceeded \(SpeechStream.maximumSeconds) seconds. Start voice again and try a shorter request."
                             self.stop()
                         case .success(.transcript(let text)):
                             self.phase = .listening

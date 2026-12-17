@@ -9,100 +9,31 @@ final class ModelTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["NOVA_LIVE"] == "1", "Set NOVA_LIVE=1 to run the local Ollama tests")
     }
 
-    func testDecisionsOnQwen() async throws {
+    /// Opt in to an actual Ollama conversation using invented data. A natural
+    /// question should produce an answer with no desktop dispatch. Structured
+    /// tool behavior is tested with controlled responses, independent of which
+    /// words this particular small model generates.
+    func testLocalQwenConversation() async throws {
         try live()
-        let model = Qwen()
-        let loaded = try await model.available()
-        XCTAssertTrue(loaded)
-        let cases: [(String, Qwen.Context, Bool)] = [
-            ("okay", .conversation, false), ("Thank you.", .conversation, false),
-            ("Open Calculator", .action, false), ("Point at the top left", .mark, false),
-            ("What is a rainbow?", .conversation, true), ("Hello!", .conversation, true),
-            ("how are you?", .conversation, true), ("What time is it?", .info, true),
-            ("What can you do?", .info, true), ("Find settings", .failure, true),
-            ("No need to reply", .conversation, false),
-            ("Tell me a joke", .conversation, true), ("um", .conversation, false),
-            ("what did I just say?", .conversation, true)
-        ]
-        for (prompt, context, expected) in cases {
-            let verdict = try await model.needsReply(prompt, context: context)
-            XCTAssertEqual(verdict, expected, prompt)
-        }
-        let reply = try await model.answer("Explain what a rainbow is in one short sentence.", history: Journal())
-        XCTAssertFalse(reply.isEmpty)
-        XCTAssertFalse(reply.contains("<think>"))
+        let client = Qwen()
+        let installed = try await client.installedModel()
+        let model = try XCTUnwrap(installed)
+        let answer = try await client.chat([.user("Explain what a rainbow is in one short sentence.")], model: model)
+        XCTAssertFalse(answer.content.trimmed.isEmpty)
+        XCTAssertTrue(answer.calls.isEmpty)
     }
 
-    func testGuideOnlySelectsProvidedControls() async throws {
+    /// Let the real model choose an action from the tools but never execute it.
+    /// This exercises Ollama's installed chat template and the wire decoder.
+    /// A prose answer alone is insufficient evidence of a usable tool call.
+    func testLocalQwenToolCall() async throws {
         try live()
-        let model = Qwen()
-        let labels = ["Back", "Forward", "Downloads", "Refresh", "Share", "Mute", "Compose", "Search", "Trash", "Close"]
-        let chosen = try await model.suggestLabel(for: "make a new email", labels: labels)
-        XCTAssertEqual(chosen, "Compose")
-        let missing = try await model.suggestLabel(for: "buy flowers", labels: labels)
-        XCTAssertNil(missing)
-        let invalid = try await model.suggestLabel(for: "play music", labels: [])
-        XCTAssertNil(invalid)
-    }
-
-    func testModelCanSuggestAnApp() async throws {
-        try live()
-        let model = Qwen()
-        let result = try await model.propose("I’d like to use Calculator")
-        XCTAssertEqual(result, Action(.app, "Calculator"))
-    }
-
-    @MainActor
-    func testAgentLoopAndStop() async throws {
-        try live()
-        _ = NSApplication.shared
-        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
-        let store = JournalStore(directory: dir)
-        let agent = Agent(store: store, defaults: defaults)
-        func idle() async throws {
-            let end = Date.now.addingTimeInterval(45)
-            while agent.busy, Date.now < end { try await Task.sleep(for: .milliseconds(30)) }
-            XCTAssertFalse(agent.busy)
-            XCTAssertNil(agent.problem)
-        }
-        defer { agent.stopAll() }
-        agent.submit("Okay, thanks!")
-        try await idle()
-        XCTAssertEqual(agent.journal.turns.map(\.kind), [.text])
-        agent.voice.onText?("Hey Nova, what is a rainbow?")
-        try await idle()
-        XCTAssertEqual(agent.journal.turns.suffix(2).map(\.kind), [.voice,.reply])
-        agent.submit("Draw a line from 20, 20 to 80, 80")
-        try await idle()
-        if DesktopSession.unlocked {
-            XCTAssertEqual(agent.desktop.overlay.marks.count, 1)
-        } else {
-            XCTAssertTrue(agent.desktop.overlay.marks.isEmpty)
-            XCTAssertTrue(agent.journal.turns.contains { $0.kind == .issue && $0.text.contains("locked") })
-        }
-        agent.submit("Type this is only a test")
-        try await idle()
-        XCTAssertNotNil(agent.review)
-        agent.decline()
-        XCTAssertNil(agent.review)
-        agent.submit("Remember that my dog is named Dot")
-        try await idle()
-        XCTAssertEqual(try store.load().memories, ["my dog is named Dot"])
-        agent.submit("Tell me a very long story.")
-        agent.submit("open Calculator")
-        agent.stopAll()
-        try await Task.sleep(for: .milliseconds(250))
-        XCTAssertFalse(agent.busy)
-        XCTAssertTrue(agent.queue.isEmpty)
-        XCTAssertTrue(agent.desktop.overlay.marks.isEmpty)
-        XCTAssertEqual(agent.journal.turns.last?.text, "Stopped.")
-        agent.saveHistory = false
-        XCTAssertTrue(try store.load().turns.isEmpty)
-        XCTAssertEqual(try store.load().memories, ["my dog is named Dot"])
-        agent.forget("my dog is named Dot")
-        XCTAssertTrue(try store.load().memories.isEmpty)
+        let client = Qwen()
+        let installed = try await client.installedModel()
+        let answer = try await client.chat([.user("Open Calculator")], model: XCTUnwrap(installed))
+        let actions = try answer.calls.map(Intent.action)
+        XCTAssertEqual(actions.map(\.verb), [.app])
+        XCTAssertEqual(actions.first?.value.lowercased(), "calculator")
     }
 
     func testMicFormatPipelineFromSyntheticAudio() async throws {

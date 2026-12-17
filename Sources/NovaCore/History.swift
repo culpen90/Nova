@@ -20,8 +20,12 @@ public struct Journal: Codable, Sendable {
     public var memories: [String] = []
     public init() {}
 
+    /// Retain the entire submitted turn, including the end of a long request.
+    /// Bound the journal by whole entries so Copy and round trips through the
+    /// local JSON file preserve the same text Qwen received. Older truncated
+    /// entries remain readable but their missing suffixes cannot be recovered.
     public mutating func record(_ kind: Turn.Kind, _ text: String) {
-        turns.append(Turn(kind, String(text.prefix(8000))))
+        turns.append(Turn(kind, text))
         if turns.count > 250 { turns.removeFirst(turns.count - 250) }
     }
 

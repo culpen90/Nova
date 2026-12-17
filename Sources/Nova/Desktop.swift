@@ -1,10 +1,15 @@
 import AppKit
 import NovaCore
 
+/// One completed tool observation. Keep the chat receipt distinct from the
+/// raw selection returned to the model for this request only.
 struct Outcome {
+    /// Success information shown in the journal and normally sent to Qwen.
     var text: String
-    var context: Qwen.Context = .action
-    var selection: String?
+    /// Optional data for the model, such as a structured app status or a
+    /// selection after AX field checks. It replaces the receipt only in the
+    /// tool result, never in the user message.
+    var result: String?
 }
 
 struct Target {
@@ -209,37 +214,13 @@ final class Desktop {
         }
     }
 
-    /// A model suggestion only guides the cursor. Refresh its AX frame after
-    /// model latency, then bind the visible reference to the original element.
-    /// A later press goes through separate review and live hit testing.
-    func guide(_ goal: String, target: Target?, model: Qwen) async throws -> Outcome {
-        guard let target, let primary = NSScreen.screens.first else {
-            throw NovaError("Switch to the app you’d like help with first.")
-        }
-        guard AX.trusted else { throw NovaError("Allow Accessibility in Settings to point out controls in other apps.") }
-        try await activate(target)
-        let items = try await inspect(target, height: primary.frame.height).filter(\.pressable)
-        guard let label = try await model.suggestLabel(for: goal, labels: items.map(\.name)),
-              let candidate = try AX.match(label, in: items, click: true) else {
-            throw NovaError("I couldn’t identify a relevant button. Try “List the buttons” or point to a named control.")
-        }
-        try checkFront(target)
-        guard let frame = AX.frame(candidate.element, height: primary.frame.height),
-              let screen = NSScreen.screens.first(where: { $0.frame.containsHotspot(frame.centerPoint) }) else {
-            throw NovaError("The control moved out of view. Please try again.")
-        }
-        try await overlay.moveCursor(to: frame.centerPoint)
-        try checkFront(target)
-        overlay.annotate(Mark.pointer(frame, screen: screen.frame), append: false)
-        rememberCursor(in: target, item: AccessibleItem(element: candidate.element, name: candidate.name,
-                                                        frame: frame, pressable: true))
-        return Outcome(text: "Try “\(label)” in \(target.name).", context: .info)
-    }
-
     /// Run a previously routed step. Pure cursor destinations share the pointing
     /// path and can work with no app. Presses, hovering and scrolling pass the
     /// target, Accessibility and activation guards below, including in automatic
     /// mode. Recheck focus after every suspension before dispatching input.
+    /// Return observations to Agent in call order. For guidance Qwen can list
+    /// controls and then request a separate, validated point. A label in tool
+    /// output alone cannot bind a reference or generate mouse input.
     func run(_ action: Action, target: inout Target?, appendMark: Bool) async throws -> Outcome {
         try Task.checkCancellation()
         try DesktopSession.requireUnlocked()
@@ -283,16 +264,26 @@ final class Desktop {
                 target = nil
             }
             return Outcome(text: action.verb == .search ? "Opened the web search." : "Opened \(url.host ?? value).")
+        case .running:
+            // Resolve the same installed bundle as open_app. A missing app is
+            // an error, not evidence that it should be launched. A boolean
+            // avoids substring guesses from an unrelated list of applications.
+            let url = try Self.installedApp(value)
+            guard let id = Bundle(url: url)?.bundleIdentifier else {
+                throw NovaError("Couldn’t identify the requested app.")
+            }
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
+            let data = try JSONSerialization.data(withJSONObject: ["app": value, "running": running], options: .sortedKeys)
+            return Outcome(text: running ? "\(value) is already open." : "\(value) is not running.",
+                           result: String(decoding: data, as: UTF8.self))
         case .apps:
             let apps = workspace.runningApplications.filter { $0.activationPolicy == .regular }
                 .compactMap(\.localizedName).sorted()
-            return Outcome(text: "Open apps include " + apps.joined(separator: ", ") + ".", context: .info)
+            return Outcome(text: "Open apps include " + apps.joined(separator: ", ") + ".")
         case .time:
-            return Outcome(text: Date.now.formatted(date: .complete, time: .shortened), context: .info)
+            return Outcome(text: Date.now.formatted(date: .complete, time: .shortened))
         case .current:
-            return Outcome(text: target?.name ?? "No other app is active.", context: .info)
-        case .help:
-            return Outcome(text: "I can open apps and folders, search the web, arrange windows, type, click named controls and explain selected text. Try “Move your cursor to the top right” or “Point to the search field”. My cursor leaves yours free. Say “Hide your cursor” to dismiss it or “Stop listening” to turn off the mic.", context: .info)
+            return Outcome(text: target?.name ?? "No other app is active.")
         case .note:
             let dir = JournalStore().directory.appending(path: "Notes")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions:0o700])
@@ -304,22 +295,22 @@ final class Desktop {
             return Outcome(text: "Created \(url.lastPathComponent) in Nova’s Notes folder.")
         case .clear:
             overlay.clear()
-            return Outcome(text: "Cleared the overlay.", context: .mark)
+            return Outcome(text: "Cleared the overlay.")
         case .hideCursor:
             overlay.hideCursor()
-            return Outcome(text: "Hid Nova’s cursor.", context: .mark)
+            return Outcome(text: "Hid Nova’s cursor.")
         case .moveCursor:
             // Showing an already visible pointer must not erase its binding.
             if !value.isEmpty || overlay.cursorPosition == nil {
                 try await mark(action, target: target, append: appendMark)
             }
-            return Outcome(text: value.isEmpty ? "Showing Nova’s cursor." : "Moved Nova’s cursor to \(value).", context: .mark)
+            return Outcome(text: value.isEmpty ? "Showing Nova’s cursor." : "Moved Nova’s cursor to \(value).")
         case .draw:
             if !overlay.drawing { overlay.togglePen() }
-            return Outcome(text: "Drawing mode on. Press Esc to finish.", context: .mark)
+            return Outcome(text: "Drawing mode on. Press Esc to finish.")
         case .point, .box, .circle, .underline, .line, .arrow:
             try await mark(action, target: target, append: appendMark)
-            return Outcome(text: "Marked \(value).", context: .mark)
+            return Outcome(text: "Marked \(value).")
         case .remember, .memory:
             throw NovaError("Memory is managed in chat.")
         default: break
@@ -336,14 +327,13 @@ final class Desktop {
         case .window:
             try AX.arrange(root, mode: value, screens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) }, height: height)
             return Outcome(text: "Requested \(value) for \(current.name).")
-        case .read, .summarize:
+        case .read:
             let text = try AX.selectedText(root)
-            return action.verb == .read ? Outcome(text: text, context: .info) :
-                Outcome(text: "Read the selection in \(current.name).", context: .info, selection: text)
+            return Outcome(text: "Read the selection in \(current.name).", result: text)
         case .controls:
             let names = try await inspect(current, height: height).filter(\.pressable).map(\.name)
             let listed = names.prefix(22).joined(separator: ", ")
-            return Outcome(text: listed.isEmpty ? "No labeled controls were exposed." : "In \(current.name) — \(listed).", context: .info)
+            return Outcome(text: listed.isEmpty ? "No labeled controls were exposed." : "In \(current.name) — \(listed).")
         case .click, .pointedClick, .hover:
             return try await useButton(action, in: current, height: height)
         case .type, .key:
@@ -488,6 +478,9 @@ final class Desktop {
     /// pointer once. "Your cursor" reads Nova's existing tip, without promoting
     /// an old visual-only result into a new input target. An empty destination is
     /// reserved for showing the cursor and must never trigger a visual search.
+    /// Qwen may return a descriptive destination like "microphone button".
+    /// Try the literal anchor first, then its display name. This normalization
+    /// only affects pointing within Nova and cannot authorize a native press.
     private func locate(_ name: String, target: Target?, screen: NSScreen) async throws -> Destination {
         if name.isEmpty || name.matches(#"^(?:your|nova['’]s) (?:cursor|pointer|mouse)$"#) {
             guard let point = overlay.cursorPosition ?? (name.isEmpty ? screen.frame.centerPoint : nil) else {
@@ -498,7 +491,7 @@ final class Desktop {
         if let rect = try Landmark.position(name, on: screen.frame, cursor: NSEvent.mouseLocation) {
             return Destination(frame: rect, scrollable: true)
         }
-        if let rect = ownTarget(name) { return Destination(frame: rect) }
+        if let rect = ownTarget(name) ?? ownTarget(Intent.cleanTarget(name)) { return Destination(frame: rect) }
         if let target {
             try await activate(target)
             if AX.trusted {

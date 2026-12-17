@@ -46,6 +46,15 @@ void nova_reset(nova_speech *s) {
     whisper_vad_reset_state(s->detector);
 }
 
+/**
+ * Decode one complete 16 kHz mono buffer synchronously on SpeechStream's
+ * serial queue. Borrow the samples for this call. Let Whisper choose segment
+ * boundaries, including for turns longer than one decoder window. If any
+ * segment passes the speech check, preserve the complete text in order.
+ * Discarding individual low-confidence spans could lose a qualification.
+ * Return an allocated empty string for silence, NULL for inference/allocation
+ * failure. The caller owns the UTF-8 result and frees it exactly once.
+ */
 char *nova_transcribe(nova_speech *s, const float *samples, int32_t length) {
     struct whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     p.n_threads = 4;
@@ -56,16 +65,18 @@ char *nova_transcribe(nova_speech *s, const float *samples, int32_t length) {
     p.suppress_nst = true;
     p.temperature_inc = 0;
     p.print_progress = p.print_realtime = p.print_timestamps = false;
-    p.max_tokens = 160;
     if (whisper_full(s->model, p, samples, length)) return NULL;
     int n = whisper_full_n_segments(s->model);
     size_t size = 1;
-    for (int i = 0; i < n; ++i) size += strlen(whisper_full_get_segment_text(s->model, i));
+    bool speech = false;
+    for (int i = 0; i < n; ++i) {
+        if (whisper_full_get_segment_no_speech_prob(s->model, i) < 0.82f) speech = true;
+        size += strlen(whisper_full_get_segment_text(s->model, i));
+    }
     char *text = calloc(size, 1);
     if (!text) return NULL;
-    for (int i = 0; i < n; ++i) {
-        if (whisper_full_get_segment_no_speech_prob(s->model, i) < 0.82f)
-            strcat(text, whisper_full_get_segment_text(s->model, i));
+    if (speech) {
+        for (int i = 0; i < n; ++i) strcat(text, whisper_full_get_segment_text(s->model, i));
     }
     return text;
 }

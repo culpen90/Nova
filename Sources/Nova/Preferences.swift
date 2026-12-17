@@ -12,6 +12,11 @@ struct Preferences: View {
     /// Include Nova's pointer in the existing keyboard-accessible duration
     /// picker. Its persisted values, including zero for manual dismissal, also
     /// govern cursor expiry. No new permission or preference is introduced.
+    /// Explain that the persisted wake option only gates microphone input,
+    /// physical stop works offline, and saved facts now require a tool call.
+    /// The model label reflects local discovery. Download still fetches the
+    /// compact model only when neither supported size is installed.
+    /// Selecting Always Allow still goes through the acknowledgment screen.
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -31,13 +36,13 @@ struct Preferences: View {
                     .disabled(!agent.alwaysAllow && agent.busy)
                     .accessibilityIdentifier("always-allow-setting")
                     Text(agent.alwaysAllow
-                         ? "Every typed or spoken request and every Qwen suggestion can run without review. Turn this off to restore approvals."
-                         : "Nova asks before sensitive actions. Turning on Always Allow skips these checks for every prompt, even after a restart.")
+                         ? "Qwen can run Mac actions without review, including follow-up steps. Turn this off to restore approvals."
+                         : "Review the steps Qwen suggests before it controls apps. Always Allow skips reviews even after a restart.")
                         .font(.callout).foregroundStyle(agent.alwaysAllow ? Color.red : Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Section("Local model") {
-                    LabeledContent("Qwen3 0.6B · Ollama") {
+                    LabeledContent(agent.selectedModel.title + " · Ollama") {
                         Text(agent.model.rawValue).foregroundStyle(.secondary)
                         if agent.model != .ready {
                             Button(agent.model == .missing ? "Download" : "Reconnect") { agent.connect() }
@@ -56,7 +61,7 @@ struct Preferences: View {
                 }
                 Section("Voice and overlay") {
                     Toggle("Require “Nova” at the start of each turn", isOn: $agent.requireName)
-                    Text("Start voice to listen locally until you stop. “Stop listening” always works without a name. Replies appear as text only.")
+                    Text("When required, the name stays in the transcript sent to Qwen. Press ⌃⌥Space to stop voice or ⌃⌥. to cancel everything.")
                         .font(.callout).foregroundStyle(.secondary)
                     Picker("Hide answers, marks and cursor", selection: $agent.duration) {
                         Text("After 10 seconds").tag(10)
@@ -93,7 +98,7 @@ struct Preferences: View {
                 }
                 Section("Conversation and memory") {
                     Toggle("Keep chat history on this Mac", isOn: $agent.saveHistory)
-                    Text("Turning this off removes saved chat history. Explicit memories are kept separately. Say “Remember that…” to save one.")
+                    Text("Turning this off removes saved chat history. Saved memories stay separate. Qwen can request a tool to save or recall them.")
                         .font(.callout).foregroundStyle(.secondary)
                     ForEach(agent.journal.memories, id: \.self) { memory in
                         HStack {
