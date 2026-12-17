@@ -3,6 +3,13 @@ import Foundation
 
 public extension CGRect {
     var centerPoint: CGPoint { CGPoint(x: midX, y: midY) }
+    /// Test a global AppKit point using the top-left convention of Landmark and
+    /// Accessibility. Include the top edge and exclude the bottom, unlike the
+    /// usual CGRect.contains behavior. Adjacent screens then agree about which
+    /// one owns y == 0 in a user's display-relative coordinate pair.
+    func containsHotspot(_ point: CGPoint) -> Bool {
+        point.x >= minX && point.x < maxX && point.y <= maxY && point.y > minY
+    }
     /// AX uses the upper-left of the primary screen, AppKit its lower-left.
     func flipped(primaryHeight: CGFloat) -> CGRect {
         CGRect(x: minX, y: primaryHeight - maxY, width: width, height: height)

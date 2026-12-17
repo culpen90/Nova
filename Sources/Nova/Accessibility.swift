@@ -151,6 +151,38 @@ enum AX {
         return first
     }
 
+    /// Check what is actually under Nova's tip in the current desktop stacking
+    /// order. The point is in global AppKit units. AX uses a downward y axis
+    /// measured from the top of the primary display, including on other displays.
+    ///
+    /// For presses and hovers the expected element is a freshly matched, unique control.
+    /// For scrolling it is the focused window. A child such as a button's text
+    /// can be the hit, but a different app, secure child, unrelated window or
+    /// missing parent must never redirect the operation. Bound traversal even if
+    /// a buggy app reports a cycle. A hit can only veto an already chosen target,
+    /// never supply a new press target from a coordinate or from OCR.
+    static func verifyHit(at point: CGPoint, height: CGFloat, pid: pid_t, expected: AXUIElement) throws {
+        var hit: AXUIElement?
+        let system = AXUIElementCreateSystemWide()
+        let result = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(height - point.y), &hit)
+        guard trusted, result == .success, var current = hit else {
+            throw NovaError("I couldn’t verify what’s under Nova’s cursor. Make sure the target is visible.")
+        }
+        for _ in 0..<24 {
+            try Task.checkCancellation()
+            var owner: pid_t = 0
+            guard AXUIElementGetPid(current, &owner) == .success, owner == pid, !secure(current) else { break }
+            if CFEqual(current, expected) { return }
+            guard let parent = element(current, kAXParentAttribute) else { break }
+            current = parent
+        }
+        throw NovaError("The target is covered, protected or has moved. Check the window and try again.")
+    }
+
+    /// Perform exactly one press on the verified element. Desktop checks focus
+    /// immediately before calling, so do not insert more remote queries here.
+    /// Never retry as a raw mouse event, even on timeout. The first request may
+    /// have taken effect before the app stopped responding.
     static func click(_ item: AccessibleItem) throws {
         guard item.pressable, AXUIElementPerformAction(item.element, kAXPressAction as CFString) == .success else {
             throw NovaError("The control couldn’t be pressed.")

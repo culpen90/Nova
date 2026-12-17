@@ -143,15 +143,29 @@ private final class InkPanel: NSPanel {
 final class Overlay {
     private var panels = [InkPanel]()
     private var card: InkPanel?
+    /// Identity of the current visual target. Replacing ink, beginning a cursor
+    /// move or dismissing it invalidates any earlier conversational reference.
     private(set) var revision = UUID()
+    /// Never make this panel key or accept input, even when pen mode is active.
+    /// Reuse it between moves to avoid recreating a full display of ink per frame.
+    private var cursorPanel: InkPanel?
+    /// The last completed tip in global AppKit points. Hidden and in-flight
+    /// pointers deliberately have no actionable position. Nothing goes to disk.
+    private(set) var cursorPosition: CGPoint?
+    /// Own the short input acknowledgment separately from the dismissal timer
+    /// so a second move cannot flash the old press at a new address.
+    private var feedback: Task<Void, Never>?
     private(set) var marks: [Mark] = [] { didSet { revision = UUID() } }
     private(set) var drawing = false
     private var marksTimer: Task<Void, Never>?
     private var cardTimer: Task<Void, Never>?
     var onDrawingChange: ((Bool) -> Void)?
     var seconds = 25
+    /// Use the display under the person's mouse for new coordinates and
+    /// replies. Match Landmark's edge convention when displays are stacked.
     static var display: NSScreen? {
-        NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { $0.frame.containsHotspot(mouse) } ?? NSScreen.main
     }
     private func panel(_ frame: CGRect) -> InkPanel {
         let panel = InkPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
@@ -170,6 +184,9 @@ final class Overlay {
         return panel
     }
 
+    /// Place a reply away from drawings and the pointer, including the tag that
+    /// extends beyond its tip. The cursor remains above the card if both ends
+    /// of the display are busy. Neither panel can receive a user's click.
     func show(_ text: String) {
         hideText()
         guard let display = Self.display else { return }
@@ -178,10 +195,13 @@ final class Overlay {
         let view = NSHostingView(rootView: AnswerCard(text: text).frame(width: width))
         let size = view.fittingSize
         var rect = CGRect(x: area.midX - width / 2, y: area.minY + 6, width: width, height: size.height)
-        if marks.contains(where: { $0.bounds.intersects(rect) }) { rect.origin.y = area.maxY - size.height - 6 }
+        if marks.contains(where: { $0.bounds.intersects(rect) }) || cursorPanel?.frame.intersects(rect) == true {
+            rect.origin.y = area.maxY - size.height - 6
+        }
         let bubble = panel(rect)
         bubble.contentView = view
         bubble.orderFrontRegardless()
+        cursorPanel?.orderFrontRegardless()
         card = bubble
         if seconds > 0 {
             cardTimer = Task { [weak self, seconds] in
@@ -196,14 +216,102 @@ final class Overlay {
         card = nil
     }
 
+    /// Draw static marks with the existing 100-mark cap. The separate animated
+    /// pointer stays in front of outlines and shares their expiry policy.
     func annotate(_ additions: [Mark], append: Bool) {
         if !append { marks = [] }
         marks = Array((marks + additions).suffix(100))
         render()
+        cursorPanel?.orderFrontRegardless()
         scheduleClear()
     }
-    func togglePen() {
+
+    /// Move Nova's own hotspot without synthesizing hardware motion. Start at the
+    /// previous tip or the destination display's center. The screen's top and left
+    /// edges are valid because (0, 0) is a supported top-left command coordinate.
+    /// Do not interpolate through a gap between monitors. Reduce Motion jumps to
+    /// the destination immediately, with the same checks as an animated move.
+    ///
+    /// The calling action owns this suspension. Stop, display changes, dismissal
+    /// and newer moves must abort the old action before it can press or scroll.
+    /// Pausing the normal expiry timer during travel avoids losing a fresh move
+    /// just because an older annotation was due to disappear.
+    func moveCursor(to point: CGPoint) async throws {
+        try Task.checkCancellation()
+        try DesktopSession.requireUnlocked()
+        guard !drawing else { throw NovaError("Finish drawing with Esc before moving Nova’s cursor.") }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.containsHotspot(point) })?.frame else {
+            throw NovaError("That position is outside the connected displays.")
+        }
+        let start = cursorPosition.flatMap { screen.containsHotspot($0) ? $0 : nil } ?? screen.centerPoint
+        marksTimer?.cancel()
+        feedback?.cancel()
+        let move = UUID()
+        revision = move
+        cursorPosition = nil
+        let window = cursorPanel ?? panel(CGRect(origin: .zero, size: CursorView.size))
+        let pointer = window.contentView as? CursorView ?? CursorView(frame: CGRect(origin: .zero, size: CursorView.size))
+        if pointer.window == nil { window.contentView = pointer }
+        pointer.pressed = false
+        cursorPanel = window
+        // A canceled move must not tear down a newer cursor or restart a timer
+        // after clear(). An interrupted move cannot supply a partial destination.
+        defer {
+            if revision == move {
+                if cursorPosition == nil { hideCursor() }
+                scheduleClear()
+            }
+        }
+        let distance = hypot(point.x - start.x, point.y - start.y)
+        if distance > 2 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let began = ProcessInfo.processInfo.systemUptime
+            let duration = min(0.34, 0.12 + distance / 4500)
+            pointer.place(at: start, on: screen)
+            window.orderFrontRegardless()
+            while true {
+                try await Task.sleep(for: .milliseconds(16))
+                guard revision == move else { throw NovaError("Nova’s cursor was dismissed. Try again.") }
+                let t = (ProcessInfo.processInfo.systemUptime - began) / duration
+                if t >= 1 { break }
+                // Elapsed time, rather than frame count, bounds latency under load.
+                let fraction = t * t * (3 - 2 * t)
+                pointer.place(at: CGPoint(x: start.x + (point.x - start.x) * fraction,
+                                          y: start.y + (point.y - start.y) * fraction), on: screen)
+            }
+        }
+        try Task.checkCancellation()
+        try DesktopSession.requireUnlocked()
+        pointer.place(at: point, on: screen)
+        window.orderFrontRegardless()
+        cursorPosition = point
+    }
+
+    /// Briefly accent the tip after dispatch. Acknowledging a sent input cannot
+    /// predict the receiving app's eventual response.
+    func acknowledgeInput() {
+        guard let pointer = cursorPanel?.contentView as? CursorView else { return }
+        feedback?.cancel()
+        pointer.pressed = true
+        feedback = Task { [weak pointer] in
+            try? await Task.sleep(for: .milliseconds(240))
+            if !Task.isCancelled { pointer?.pressed = false }
+        }
+    }
+
+    /// Invalidate the reference synchronously so an awaiting move cannot bring
+    /// the cursor back. A cursor-only dismissal leaves drawings and timers intact.
+    func hideCursor() {
         revision = UUID()
+        feedback?.cancel()
+        cursorPanel?.orderOut(nil)
+        cursorPanel = nil
+        cursorPosition = nil
+    }
+
+    /// The user's pen uses real mouse events. Retire Nova's independent pointer
+    /// before enabling the full-display drawing panels, including via shortcut.
+    func togglePen() {
+        hideCursor()
         drawing.toggle()
         hideText()
         onDrawingChange?(drawing)
@@ -214,8 +322,11 @@ final class Overlay {
         hideText()
         clearMarks()
     }
+    /// Expiry and explicit clear share cleanup. Stop, lock, sleep and display
+    /// reconfiguration all reach this path through Agent or AppDelegate.
     private func clearMarks() {
         marksTimer?.cancel()
+        hideCursor()
         marks = []
         if drawing { drawing = false; onDrawingChange?(false) }
         for panel in panels { panel.orderOut(nil) }

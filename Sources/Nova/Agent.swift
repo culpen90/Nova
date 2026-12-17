@@ -198,6 +198,10 @@ final class Agent {
         if busy { queue.append(request) } else { begin(request) }
     }
 
+    /// Resolve conversational references before choosing the approval path,
+    /// including in a move-then-click plan. If no safe binding exists, reject
+    /// the entire request before executing any prefix. Always Allow changes
+    /// only presentation and never skips this step or the desktop rechecks.
     private func begin(_ request: Request) {
         let previous = journal
         record(request.voice ? .voice : .text, request.input)
@@ -205,13 +209,11 @@ final class Agent {
         problem = nil
         start { [self] in
             if var actions = Intent.parse(request.input) {
-                if actions.count == 1 {
-                    do { actions[0] = try desktop.followUp(actions[0], target: request.target) }
-                    catch {
-                        record(.issue, error.localizedDescription)
-                        try await respond(request, result: Outcome(text: error.localizedDescription, context: .failure), previous: previous)
-                        return
-                    }
+                do { actions = try desktop.resolveReferences(actions, target: request.target) }
+                catch {
+                    record(.issue, error.localizedDescription)
+                    try await respond(request, result: Outcome(text: error.localizedDescription, context: .failure), previous: previous)
+                    return
                 }
                 if actions.contains(where: \.review) {
                     try await reviewOrRun(actions, request: request, proposed: false)
