@@ -154,8 +154,10 @@ public actor Qwen {
         return Intent.checkedProposal(output, input: input)
     }
 
-    /// Semantic suggestions are only for drawing. The candidate must exist and
-    /// pass a separate relevance check. The model never controls a mouse here.
+    /// Suggest a label for visual guidance only. The candidate must exist and
+    /// pass a separate relevance check. Desktop rechecks the chosen AX frame
+    /// before pointing with Nova's cursor. This model call never posts mouse
+    /// events or grants permission for a later hover, scroll or click.
     public func suggestLabel(for goal: String, labels: [String]) async throws -> String? {
         let choices = Array(labels.filter { !$0.isEmpty && $0.count <= 60 && !$0.contains("|")
             && !$0.contains("\n") && !$0.contains("<|") }.prefix(60))

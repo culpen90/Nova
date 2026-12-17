@@ -23,42 +23,66 @@ public extension String {
 }
 
 public struct Action: Equatable, Sendable {
+    /// The explicit grammar can move Nova's pointer without granting input permission.
+    /// Only Desktop can turn a conversational reference into a labeled pointedClick.
+    /// Keeping that case distinct lets execution recheck the reference after review.
     public enum Verb: String, Sendable {
         case app, folder, site, search, apps, time, help, current, memory, remember
         case guide, point, circle, underline, box, line, arrow, draw, clear
+        /// A destination uses the same vocabulary as pointing. Empty means show at
+        /// the last visible position or start in the center of the current display.
+        case moveCursor
+        /// Dismiss the cursor without clearing unrelated drawings or ending voice.
+        case hideCursor
+        /// The value is the control label shown to the user, never a pixel location.
+        case pointedClick
+        /// Send one app-local mouse move to the verified named button. Unlike
+        /// merely showing the pointer, a hover can open menus or reveal content.
+        case hover
         case click, type, key, scroll, window, read, summarize, controls, note
     }
     public let verb: Verb
     public let value: String
     public init(_ verb: Verb, _ value: String = "") { self.verb = verb; self.value = value }
 
+    /// A press or native hover needs the same review as an explicit named press.
+    /// Moving the indicator alone sends no input. A mixed plan waits as a whole.
     public var review: Bool {
         switch verb {
-        case .site, .search, .click, .type, .key, .read, .summarize, .note: true
+        case .site, .search, .click, .pointedClick, .hover, .type, .key, .read, .summarize, .note: true
         default: false
         }
     }
 
+    /// Review identifies the recipient of a press, hover or scroll. Like pointing,
+    /// cursor movement can complete without an external app or Accessibility.
     public var targetsApp: Bool {
         switch verb {
-        case .click, .type, .key, .scroll, .window, .read, .summarize, .controls: true
+        case .click, .pointedClick, .hover, .type, .key, .scroll, .window, .read, .summarize, .controls: true
         default: false
         }
     }
 
+    /// Moving or hiding a cursor changes only the visual overlay. A click that
+    /// happens to show the same cursor is still an input action.
     public var isMark: Bool {
         switch verb {
-        case .guide, .circle, .point, .box, .underline, .line, .arrow, .draw, .clear: true
+        case .guide, .circle, .point, .box, .underline, .line, .arrow, .draw, .clear, .moveCursor, .hideCursor: true
         default: false
         }
     }
 
+    /// Describe each step on both approval surfaces. A resolved follow-up displays
+    /// the actual label and a move explicitly names whose cursor changes.
     public var label: String {
         let title: String = switch verb {
         case .app, .folder: "Open"
         case .site: "Open website"
         case .search: "Search the web for"
-        case .click: "Click"
+        case .click, .pointedClick: "Click"
+        case .hover: "Hover over"
+        case .moveCursor: value.isEmpty ? "Show Nova’s cursor" : "Move Nova’s cursor to"
+        case .hideCursor: "Hide Nova’s cursor"
         case .type: "Insert text at the selection"
         case .key: "Press"
         case .scroll: "Scroll"
@@ -91,7 +115,9 @@ public enum Intent {
     private static let trailing = #"(?:\s+for me)?(?:[, ]+please)?[.!?]*$"#
     private static let polite = #"^(?:(?:please|just|hey|now|also|can you|could you|will you|would you(?: mind)?|can we|let's|i want you to|i need you to)[, ]+)+"#
     private static let navigation = #"(?:go\s+to|take me to)"#
-    private static let stepVerb = #"(?:\#(navigation)|open|launch|show|highlight|point|draw|click|press|type|scroll|circle|underline|move|minimize|resize|search|switch|tell)"#
+    /// Recognize a cursor dismissal after a separator without splitting a quoted
+    /// label or the comma between coordinates. Leading dictation still wins.
+    private static let stepVerb = #"(?:\#(navigation)|open|launch|show|hide|hover|highlight|point|draw|click|press|type|scroll|circle|underline|move|minimize|resize|search|switch|tell)"#
     private static let stepBoundary = #"(?:,?\s+(?:and\s+then|then|and),?\s+|,\s*)(?=(?:please[, ]+)?\#(stepVerb)\b)"#
     // Consume quoted text as a whole. Only a separator outside quotes fills capture 1.
     private static let stepTokens = try! NSRegularExpression(
@@ -173,6 +199,9 @@ public enum Intent {
         return nil
     }
 
+    /// Parse a single normalized step. Match explicit cursor commands ahead of
+    /// "show me" and window movement so the agent cannot open an app named
+    /// Cursor or move a window when only the pointer was requested.
     static func single(_ input: String) -> Action? {
         let lower = input.lowercased()
         if lower.matches(#"^(?:help|what can you do|show (?:me )?(?:your )?(?:commands|examples)|how do i use (?:you|nova))$"#) { return Action(.help) }
@@ -182,6 +211,21 @@ public enum Intent {
         if lower.matches(#"^(?:what do you remember(?: about me)?|(?:list|show) (?:me )?(?:your |my )?(?:memories|memory))$"#) { return Action(.memory) }
         if lower.matches(#"^(?:clear|remove|hide|dismiss|erase)(?: (?:the|all|your|my|these))?(?: (?:overlay|screen|lines|marks|annotations|arrows|drawing|highlights|that|it))?$|^stop drawing$"#) { return Action(.clear) }
         if lower.matches(#"^(?:draw|start drawing|let me draw|draw on (?:the |my )?screen|(?:start |enter |enable )?(?:drawing|pen) mode)$"#) { return Action(.draw) }
+        // "Your" addresses Nova. A destination like "my cursor" still means the
+        // person's mouse, sampled once by Landmark rather than taken over.
+        let cursor = #"(?:(?:your|the|nova['’]s) )?(?:cursor|mouse(?: pointer| cursor)?|pointer)"#
+        if lower.matches(#"^show (?:me )?\#(cursor)$"#) { return Action(.moveCursor) }
+        if lower.matches(#"^(?:hide|dismiss) \#(cursor)$"#) { return Action(.hideCursor) }
+        // Require the explicit hover verb before sending native mouse movement.
+        // Hovering never consults visual search, even for a missing button.
+        if let name = input.captures(#"^hover (?:\#(cursor) )?(?:over|on) (.+)$"#)?.first {
+            let target = cleanTarget(name)
+            return target.isEmpty ? nil : Action(.hover, target)
+        }
+        if let name = input.captures(#"^(?:move|put|position|place) \#(cursor) (?:to|at|on|over) (.+)$"#)?.first {
+            let target = cleanTarget(name)
+            return target.isEmpty ? nil : Action(.moveCursor, target)
+        }
         if lower.matches(#"^(?:read|show|summari[sz]e|explain|what does) (?:me )?(?:the |my |this )?(?:selection|selected text|highlighted text|what i(?:'ve)? selected)(?: say)?$"#) {
             return Action(lower.matches(#"^(?:summari|explain)"#) ? .summarize : .read)
         }

@@ -4,6 +4,8 @@ Nova is a local macOS assistant. It accepts typed and spoken requests, can answe
 
 ## Understand a command
 
+[Nova’s cursor](https://github.com/culpen90/Nova/wiki/Nova-cursor) shows how to move Nova’s pointer independently of yours, use it to hover, click and scroll in a supported app, and verify where input actually went.
+
 [Parsing literal text](https://github.com/culpen90/Nova/wiki/Parsing-literal-text) follows a request from its original words to the list of actions Nova can review. It explains why a message containing “click Send” can be safe to parse as text, when a sequence becomes ambiguous, and how to check the rule without typing into another app.
 
 ## Contribute to Nova

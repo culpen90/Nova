@@ -23,7 +23,7 @@ Close the chat window to keep Nova in the menu bar. Click the waveform icon or p
 | Control–Option–N | Show chat |
 | Control–Option–Space | Toggle voice input |
 | Control–Option–D | Start or finish freehand drawing |
-| Control–Option–K | Dismiss the text and drawings, keep listening |
+| Control–Option–K | Dismiss the text, drawings and Nova’s cursor, keep listening |
 | Control–Option–Period | Stop listening, cancel pending work and clear the overlay |
 
 ### Try it
@@ -37,6 +37,8 @@ Close the chat window to keep Nova in the menu bar. Click the waveform icon or p
 | “Remember that I prefer short answers” | Saves an explicit memory |
 | “What do you remember about me?” | Retrieves saved memories |
 | “Point to the microphone button” | Outlines Nova’s voice control when chat is active |
+| “Move your cursor to the top right” | Moves Nova’s pointer independently of yours |
+| “Hide your cursor” | Removes Nova’s pointer and leaves drawings in place |
 | “Draw an arrow from the top left to the center” | Draws across the display under the pointer |
 | “Draw a line from 120, 200 to 600, 300” | Uses screen points from the display’s top left |
 | “Circle the cursor” | Marks the current pointer position |
@@ -59,9 +61,17 @@ Allow **Nova** under **System Settings → Privacy & Security → Accessibility*
 
 For apps with missing accessibility labels, enable **Find text visually** and allow Screen Recording. This optional fallback uses Apple Vision on one display when you ask to locate a label. OCR is for pointing only. Nova does not save screen images or use them to perform clicks. You can always point at named screen positions and draw without these permissions.
 
+### Use Nova’s cursor
+
+Say or type **“Move your cursor to 300, 200”**. The purple arrow labeled **Nova** moves to that position, measured in points from the top left of the display under your mouse. You can still move your own pointer and click through Nova’s. **“Circle your cursor”** marks Nova’s position. **“Circle my cursor”** marks yours.
+
+With Accessibility allowed, try **“Move your cursor to the Share button”**, then **“Click there”**. Check the label and app before approving. You can also say **“Hover over Share”** to send a mouse move without pressing, or **“Scroll down”** to scroll where Nova is pointing in the target window. If there is no usable position, scrolling starts at the window center. Hover and scroll support varies by app.
+
+Nova can bring the target app forward. It needs a unique, accessible, pressable control for clicks and hovers. A screen coordinate or visual text match alone cannot authorize one. Use **“Hide your cursor”** or **Control–Option–K** to dismiss the pointer. See [Nova’s cursor](https://github.com/culpen90/Nova/wiki/Nova-cursor) for approvals, troubleshooting and live test instructions.
+
 ### Action approvals
 
-By default, Nova asks before clicks, key presses, typing, web navigation, searches, reading selections, creating notes and acting on Qwen suggestions. Check the steps, target app and destination. **Allow once** approves only the current request. **Cancel** discards it. Pending requests expire after 90 seconds, including while you read the warning.
+By default, Nova asks before clicks, hovers, key presses, typing, web navigation, searches, reading selections, creating notes and acting on Qwen suggestions. Check the steps, target app and destination. **Allow once** approves only the current request. **Cancel** discards it. Pending requests expire after 90 seconds, including while you read the warning.
 
 **Always Allow applies to every prompt.** It skips review for all supported actions across apps, including typed and spoken commands, queued requests and Qwen suggestions. Nova could send private information, submit an order or confirm a deletion before you can stop it. Voice mode can pick up nearby speech or recordings. Nova cannot verify who is speaking.
 

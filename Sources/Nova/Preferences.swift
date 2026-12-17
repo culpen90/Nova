@@ -9,6 +9,9 @@ struct Preferences: View {
     @State private var capture = CGPreflightScreenCaptureAccess()
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
     @Environment(\.dismiss) private var dismiss
+    /// Include Nova's pointer in the existing keyboard-accessible duration
+    /// picker. Its persisted values, including zero for manual dismissal, also
+    /// govern cursor expiry. No new permission or preference is introduced.
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -55,12 +58,14 @@ struct Preferences: View {
                     Toggle("Require “Nova” at the start of each turn", isOn: $agent.requireName)
                     Text("Start voice to listen locally until you stop. “Stop listening” always works without a name. Replies appear as text only.")
                         .font(.callout).foregroundStyle(.secondary)
-                    Picker("Hide answers and marks", selection: $agent.duration) {
+                    Picker("Hide answers, marks and cursor", selection: $agent.duration) {
                         Text("After 10 seconds").tag(10)
                         Text("After 25 seconds").tag(25)
                         Text("After 1 minute").tag(60)
                         Text("Only when dismissed").tag(0)
                     }
+                    Text("Try “Move your cursor to the top right”. Nova’s cursor leaves your mouse free. Press ⌃⌥K to clear the overlay.")
+                        .font(.callout).foregroundStyle(.secondary)
                     LabeledContent("Microphone") {
                         if microphone == .denied || microphone == .restricted {
                             Button("Open Microphone Settings") { privacy("Microphone") }
