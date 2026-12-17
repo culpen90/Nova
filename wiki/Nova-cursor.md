@@ -4,6 +4,8 @@ Nova can point, hover, click and scroll while your own mouse or trackpad stays f
 
 Earlier versions marked controls with ink, pressed buttons by name and aimed scrolling at a window’s center. The cursor adds an independent position and makes the destination visible. Existing drawing commands still work. There is no migration or new permission to enable for the pointer itself.
 
+The [cursor preview](https://github.com/culpen90/Nova/blob/main/docs/images/nova-cursor.png) shows the tip over **Blueberry** while the text field still has a selection. The test harness allowed capture of its own cursor panel for this screenshot. Nova normally excludes the overlay from sharing where macOS supports that option. If you are checking whether input reached a window, use the fixture’s hover and scroll receipts below. A screenshot alone only shows the position of the pointer.
+
 ## Try it without controlling another app
 
 Use a [build containing this change](https://github.com/culpen90/Nova#build-on-apple-silicon) on an unlocked Apple silicon Mac. Open chat with **Control–Option–N**. Type a request and press Return, or use **Control–Option–Space** for voice after granting Microphone access. Use the wake name if required in Settings. The explicit commands use the same parser for both paths. A model response is optional. Look at the pointer and the activity receipt even when Nova answers quietly.

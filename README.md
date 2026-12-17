@@ -63,6 +63,8 @@ For apps with missing accessibility labels, enable **Find text visually** and al
 
 ### Use Nova’s cursor
 
+<img src="docs/images/nova-cursor.png" width="372" alt="Nova’s purple cursor hovering over the Blueberry button in a test window">
+
 Say or type **“Move your cursor to 300, 200”**. The purple arrow labeled **Nova** moves to that position, measured in points from the top left of the display under your mouse. You can still move your own pointer and click through Nova’s. **“Circle your cursor”** marks Nova’s position. **“Circle my cursor”** marks yours.
 
 With Accessibility allowed, try **“Move your cursor to the Share button”**, then **“Click there”**. Check the label and app before approving. You can also say **“Hover over Share”** to send a mouse move without pressing, or **“Scroll down”** to scroll where Nova is pointing in the target window. If there is no usable position, scrolling starts at the window center. Hover and scroll support varies by app.
